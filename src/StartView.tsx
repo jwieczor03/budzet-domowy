@@ -2,11 +2,10 @@ import SubscriptionSummary, { isSubscription } from "./SubscriptionSummary";
 import { Check, Minus } from "lucide-react";
 import {
   balances,
-  currentPeriod,
   patrykSavingsBalance,
   periodBounds,
   rowsForPeriod,
-  shiftPeriod,
+  startPeriods,
   summary,
 } from "../server/domain.mjs";
 import { Money, NoteTooltip } from "./components";
@@ -14,7 +13,6 @@ import { periodLabel, prettyDate } from "./format";
 import type { State } from "./types";
 
 export default function StartView({ state }: { state: State }) {
-  const current = currentPeriod();
   const balance = balances(state);
   const ownSavings = balance.savings + balance.bonds;
   const partnerSavings = patrykSavingsBalance(state);
@@ -60,8 +58,7 @@ export default function StartView({ state }: { state: State }) {
           <p>Tylko podgląd · edytuj w zakładce Mój budżet</p>
         </div>
         <div className="start-plans">
-          {[-1, 0, 1].map((offset) => {
-            const period = shiftPeriod(current, offset);
+          {startPeriods(state).map((period, index) => {
             const bounds = periodBounds(period);
             const sum = summary(state, period);
             const rows = rowsForPeriod(state, period).filter(
@@ -78,16 +75,18 @@ export default function StartView({ state }: { state: State }) {
               .filter((i) => i.budgetAmount > 0);
             return (
               <article
-                className={`start-plan ${offset === 0 ? "is-current" : ""}`}
+                className={`start-plan ${index === 0 ? "is-current" : ""}`}
                 key={period}
               >
                 <header>
                   <p className="eyebrow">
-                    {offset === -1
-                      ? "Poprzedni okres"
-                      : offset === 0
-                        ? "Bieżący okres"
-                        : "Następny okres"}
+                    {index === 0
+                      ? state.settings.startPeriod
+                        ? "Wybrany do rozliczenia"
+                        : "Bieżący okres"
+                      : index === 1
+                        ? "Następny okres"
+                        : "Za dwa okresy"}
                   </p>
                   <h3>{periodLabel(period)}</h3>
                   <p>

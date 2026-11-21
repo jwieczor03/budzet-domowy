@@ -230,3 +230,64 @@ test("jednorazowa korekta poza cyklem jest odrzucana z komunikatem", () => {
     /nie przypada rachunek/,
   );
 });
+
+test("raty wspólne są własnym kosztem domu, prywatne pozostają tylko w planie", () => {
+  let state = create();
+  for (const [id, household] of [
+    ["joint", true],
+    ["private", false],
+  ]) {
+    state = apply(state, {
+      type: "saveDebt",
+      debt: { id, name: id, initial: 25000 },
+      schedule: { amount: 10000, day: 15, start: "2026-11", household },
+    });
+  }
+  assert.equal(
+    rowsForPeriod(state, "2026-11").filter((r) => r.kind === "debt").length,
+    2,
+  );
+  assert.equal(householdTotals(state, "2026-11").own, 140000);
+  assert.equal(householdTotals(state, "2026-11").partner, 100000);
+  assert.equal(householdTotals(state, "2027-01").own, 135000);
+  assert.equal(householdTotals(state, "2027-02").own, 130000);
+  const joint = rowsForPeriod(state, "2026-11").find(
+    (r) => r.debtId === "joint",
+  );
+  state = applyAction(
+    state,
+    {
+      type: "settle",
+      rowId: joint.id,
+      period: "2026-11",
+      settled: true,
+    },
+    crypto.randomUUID(),
+    new Date("2026-11-15T12:00:00Z"),
+  );
+  assert.equal(balances(state)["debt:joint"], 15000);
+  assert.equal(balances(state).shared, 0);
+  assert.equal(householdTotals(state, "2026-11").own, 140000);
+  state = apply(state, {
+    type: "saveDebt",
+    debt: state.obligations.find((d) => d.id === "joint"),
+    schedule: { amount: 10000, day: 15, start: "2026-12", household: false },
+  });
+  assert.equal(householdTotals(state, "2026-11").own, 140000);
+  assert.equal(householdTotals(state, "2026-12").own, 130000);
+  assert.deepEqual(validateBackup(exportBackup(state)), state);
+});
+
+test("starsze wywołania zapisu rat zachowują istniejący rodzaj", () => {
+  let state = apply(emptyState(), {
+    type: "saveDebt",
+    debt: { id: "joint", name: "Rata", initial: 30000 },
+    schedule: { amount: 10000, day: 15, start: "2026-11", household: true },
+  });
+  state = apply(state, {
+    type: "saveDebt",
+    debt: state.obligations[0],
+    schedule: { amount: 5000, day: 15, start: "2026-11" },
+  });
+  assert.equal(householdTotals(state, "2026-11").own, 5000);
+});

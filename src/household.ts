@@ -1,8 +1,24 @@
-import { currentPeriod, householdForPeriod } from "../server/domain.mjs";
+import {
+  currentPeriod,
+  householdForPeriod,
+  rowsForPeriod,
+} from "../server/domain.mjs";
 import type { State } from "./types";
+export function sharedDebtRows(state: State, period: string) {
+  const linked = new Set((state.householdCosts || []).map((c) => c.templateId));
+  return rowsForPeriod(state, period).filter(
+    (row) =>
+      row.kind === "debt" &&
+      row.source === "personal" &&
+      row.household &&
+      (!row.templateId || !linked.has(row.templateId)),
+  );
+}
 export function householdTotals(state: State, period: string) {
   const costs = householdForPeriod(state, period);
-  const own = costs.reduce((sum, c) => sum + c.own, 0),
+  const own =
+      costs.reduce((sum, c) => sum + c.own, 0) +
+      sharedDebtRows(state, period).reduce((sum, row) => sum + row.amount, 0),
     partner = costs.reduce((sum, c) => sum + c.partner, 0);
   return {
     own,

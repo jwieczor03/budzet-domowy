@@ -51,7 +51,7 @@ export type State = {
   version: 1;
   goalGroups?: GoalGroup[];
   householdCosts?: HouseholdCost[];
-  settings: { reserveTarget: number };
+  settings: { reserveTarget: number; startPeriod?: string };
   openings: { savings: number; bonds: number; shared: number };
   recurring: {
     id: string;

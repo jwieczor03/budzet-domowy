@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   applyAction,
   balances,
+  canSettlePeriod,
   currentPeriod,
   emptyState,
   exportBackup,
@@ -13,6 +14,7 @@ import {
   savingsProposal,
   shiftPeriod,
   summary,
+  startPeriods,
   validateBackup,
 } from "../server/domain.mjs";
 
@@ -668,4 +670,124 @@ test("grupowy przelew zachowuje wcześniej rozliczoną historię i nie dotyka ws
       }),
     /Brak subskrypcji/,
   );
+});
+
+test("Start: listopad wybrany 8 listopada jest pierwszy, bez zmiany finansów", () => {
+  const before = emptyState();
+  const early = new Date("2026-11-08T12:00:00Z");
+  assert.deepEqual(startPeriods(before, "2026-11-08"), [
+    "2026-10",
+    "2026-11",
+    "2026-12",
+  ]);
+  const selected = applyAction(
+    before,
+    { type: "setStartPeriod", period: "2026-11" },
+    "start-nov",
+    early,
+  );
+  assert.deepEqual(startPeriods(selected, "2026-11-08"), [
+    "2026-11",
+    "2026-12",
+    "2027-01",
+  ]);
+  assert.deepEqual(balances(selected), balances(before));
+  assert.deepEqual(summary(selected, period), summary(before, period));
+  assert.deepEqual(selected.settlements, before.settlements);
+  const restored = validateBackup(exportBackup(selected));
+  assert.equal(restored.settings.startPeriod, "2026-11");
+  assert.deepEqual(startPeriods(restored, "2026-12-15"), [
+    "2026-11",
+    "2026-12",
+    "2027-01",
+  ]);
+  const reset = apply(restored, { type: "setStartPeriod", period: null });
+  assert.equal(reset.settings.startPeriod, undefined);
+  assert.deepEqual(startPeriods(reset, "2026-12-15"), [
+    "2026-12",
+    "2027-01",
+    "2027-02",
+  ]);
+  assert.equal(
+    validateBackup(exportBackup(before)).settings.startPeriod,
+    undefined,
+  );
+});
+
+test("Start: niepoprawny miesiąc jest odrzucany, cel rezerwy zachowuje wybór", () => {
+  assert.throws(() =>
+    apply(emptyState(), { type: "setStartPeriod", period: "2026-13" }),
+  );
+  assert.throws(() => apply(emptyState(), { type: "setStartPeriod" }));
+  const selected = apply(emptyState(), {
+    type: "setStartPeriod",
+    period: "2026-11",
+  });
+  const changed = apply(selected, { type: "settings", reserveTarget: 50000 });
+  assert.equal(changed.settings.startPeriod, "2026-11");
+  assert.equal(changed.settings.reserveTarget, 50000);
+});
+
+test("8 listopada: wybrany listopad pozwala oznaczać opłacone i cofać bez czekania do 10", () => {
+  const early = new Date("2026-11-08T12:00:00Z");
+  const act = (state, action) =>
+    applyAction(state, action, crypto.randomUUID(), early);
+  let state = expense(emptyState(), row("early-paid", 12000));
+  state = expense(state, row("next-plan", 9000, { period: "2026-12" }));
+  assert.equal(canSettlePeriod(state, period, "2026-11-08"), false);
+  assert.throws(() =>
+    act(state, { type: "settle", period, rowId: "early-paid", settled: true }),
+  );
+  state = act(state, { type: "setStartPeriod", period });
+  assert.equal(canSettlePeriod(state, period, "2026-11-08"), true);
+  assert.equal(canSettlePeriod(state, "2026-12", "2026-11-08"), false);
+  state = act(state, {
+    type: "settle",
+    period,
+    rowId: "early-paid",
+    settled: true,
+  });
+  assert.equal(state.settlements[0].date, "2026-11-08");
+  assert.equal(summary(state, period).done, 12000);
+  assert.throws(() =>
+    act(state, {
+      type: "settle",
+      period: "2026-12",
+      rowId: "next-plan",
+      settled: true,
+    }),
+  );
+  state = act(state, { type: "setStartPeriod", period: null });
+  state = act(state, {
+    type: "settle",
+    period,
+    rowId: "early-paid",
+    settled: false,
+  });
+  assert.equal(state.settlements.length, 0);
+});
+
+test("8 listopada: subskrypcje wybranego listopada można rozliczyć i cofnąć", () => {
+  const early = new Date("2026-11-08T12:00:00Z");
+  const act = (state, action) =>
+    applyAction(state, action, crypto.randomUUID(), early);
+  let state = expense(
+    emptyState(),
+    row("early-sub", 3000, { category: "subskrypcje" }),
+    true,
+  );
+  assert.throws(() =>
+    act(state, { type: "settleSubscriptions", period, settled: true }),
+  );
+  state = act(state, { type: "setStartPeriod", period });
+  state = act(state, { type: "settleSubscriptions", period, settled: true });
+  assert.equal(state.settlements.length, 1);
+  assert.equal(state.settlements[0].date, "2026-11-08");
+  state = act(state, { type: "settleSubscriptions", period, settled: true });
+  assert.equal(state.settlements.length, 1);
+  const restored = validateBackup(exportBackup(state));
+  assert.equal(restored.settlements[0].date, "2026-11-08");
+  state = act(restored, { type: "setStartPeriod", period: null });
+  state = act(state, { type: "settleSubscriptions", period, settled: false });
+  assert.equal(state.settlements.length, 0);
 });

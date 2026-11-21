@@ -188,7 +188,9 @@ export const stateSchema = z
     version: z.literal(1),
     goalGroups: z.array(goalGroupSchema).max(100).default([]),
     householdCosts: z.array(householdCostSchema).max(1000).default([]),
-    settings: z.object({ reserveTarget: cents }).strict(),
+    settings: z
+      .object({ reserveTarget: cents, startPeriod: periodSchema.optional() })
+      .strict(),
     openings: z
       .object({ savings: cents, bonds: cents, shared: cents })
       .strict(),
@@ -812,6 +814,7 @@ const actionSchemas = {
           amount: positive,
           day: z.number().int().min(1).max(31),
           start: periodSchema,
+          household: z.boolean().optional(),
         })
         .strict()
         .optional(),
@@ -852,6 +855,12 @@ const actionSchemas = {
     .strict(),
   savePatryk: z
     .object({ type: z.literal("savePatryk"), record: patrykSchema })
+    .strict(),
+  setStartPeriod: z
+    .object({
+      type: z.literal("setStartPeriod"),
+      period: periodSchema.nullable(),
+    })
     .strict(),
   settings: z
     .object({ type: z.literal("settings"), reserveTarget: cents })
@@ -1644,8 +1653,8 @@ export function applyAction(inputState, input, operationId, now = new Date()) {
     requireThat(subscriptions.length > 0, "Brak subskrypcji w tym okresie.");
     if (action.settled) {
       requireThat(
-        action.period <= currentPeriod(day),
-        "Przyszły okres jest planem. Rozliczysz go po rozpoczęciu.",
+        canSettlePeriod(state, action.period, day),
+        "Przyszły okres jest planem. Aby rozliczać go wcześniej, wybierz go jako pierwszy na Start.",
       );
       subscriptions.forEach((row, index) => {
         if (
@@ -1670,8 +1679,8 @@ export function applyAction(inputState, input, operationId, now = new Date()) {
     const existing = state.settlements.find((s) => s.row.id === row.id);
     if (action.settled && !existing) {
       requireThat(
-        row.period <= currentPeriod(day),
-        "Przyszły okres jest planem. Rozliczysz go po rozpoczęciu.",
+        canSettlePeriod(state, row.period, day),
+        "Przyszły okres jest planem. Aby rozliczać go wcześniej, wybierz go jako pierwszy na Start.",
       );
       state.settlements.push({ id: operationId, row, date: day });
     }
@@ -1729,6 +1738,10 @@ export function applyAction(inputState, input, operationId, now = new Date()) {
         id: templateId,
         versions: [],
       };
+      const previousVersion = [...template.versions]
+        .filter((v) => v.from <= schedule.start)
+        .sort((a, b) => a.from.localeCompare(b.from))
+        .at(-1);
       template.versions = template.versions.filter(
         (v) => v.from < schedule.start,
       );
@@ -1742,7 +1755,7 @@ export function applyAction(inputState, input, operationId, now = new Date()) {
         debtId: debt.id,
         dueDay: schedule.day,
         note: "",
-        household: false,
+        household: schedule.household ?? previousVersion?.household ?? false,
         stopped: false,
       });
       upsert(state.recurring, template);
@@ -1844,6 +1857,10 @@ export function applyAction(inputState, input, operationId, now = new Date()) {
   } else if (action.type === "savePatryk") {
     upsert(state.patryk, action.record, "period");
     label = "Zapisano podsumowanie Patryka";
+  } else if (action.type === "setStartPeriod") {
+    if (action.period === null) delete state.settings.startPeriod;
+    else state.settings.startPeriod = action.period;
+    label = "Zmieniono pierwszy okres na Start";
   } else if (action.type === "settings") {
     state.settings.reserveTarget = action.reserveTarget;
     label = "Zmieniono cel rezerwy";
@@ -1944,4 +1961,13 @@ export function applyAction(inputState, input, operationId, now = new Date()) {
     details: JSON.stringify(details),
   });
   return stateSchema.parse(state);
+}
+
+export function startPeriods(state, day = today()) {
+  const first = state.settings.startPeriod ?? currentPeriod(day);
+  return [first, shiftPeriod(first, 1), shiftPeriod(first, 2)];
+}
+
+export function canSettlePeriod(state, period, day = today()) {
+  return period <= currentPeriod(day) || period === state.settings.startPeriod;
 }

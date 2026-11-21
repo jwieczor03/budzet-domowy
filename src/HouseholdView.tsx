@@ -8,7 +8,12 @@ import {
 } from "../server/domain.mjs";
 import { Button, Empty, Money, NoteTooltip } from "./components";
 import { Ledger } from "./secondary";
-import { householdTotals, sharedEntries, sharedPeriodStats } from "./household";
+import {
+  householdTotals,
+  sharedDebtRows,
+  sharedEntries,
+  sharedPeriodStats,
+} from "./household";
 import type { Dialog } from "./dialogs";
 import type { Act } from "./forms";
 import type { HouseholdCost, State } from "./types";
@@ -214,6 +219,7 @@ export default function HouseholdView({
       </div>
     );
   }
+  const debtRows = sharedDebtRows(state, period);
   const planned = householdForPeriod(state, period),
     totals = householdTotals(state, period);
   const costs = (state.householdCosts || []).flatMap((cost) => {
@@ -330,13 +336,71 @@ export default function HouseholdView({
           </Empty>
         )}
       </section>
+      {debtRows.length > 0 && (
+        <section className="panel">
+          <div className="section-title">
+            <div>
+              <h2>Wspólne raty</h2>
+              <p>Twoje raty uwzględnione również w Moim budżecie.</p>
+            </div>
+          </div>
+          <div className="household-cost-list">
+            {debtRows.map((row) => {
+              const debt = state.obligations.find((d) => d.id === row.debtId);
+              return (
+                <div className="household-cost-row" key={row.id}>
+                  <div className="row-name">
+                    <div className="row-title">
+                      <strong>{row.name}</strong>
+                      {row.note && (
+                        <NoteTooltip name={row.name} note={row.note} />
+                      )}
+                    </div>
+                    <div className="row-meta">
+                      <span>
+                        {state.settlements.some((s) => s.row.id === row.id)
+                          ? "Rozdysponowane"
+                          : "Do rozdysponowania"}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="household-share">
+                    <small>Ja</small>
+                    <Money value={row.amount} />
+                  </div>
+                  <div className="household-share">
+                    <small>Patryk</small>
+                    <Money value={0} />
+                  </div>
+                  <div className="household-share">
+                    <small>Razem</small>
+                    <Money value={row.amount} />
+                  </div>
+                  <div className="row-actions">
+                    {debt && (
+                      <button
+                        className="icon-button"
+                        disabled={busy}
+                        aria-label={`Edytuj zobowiązanie: ${debt.name}`}
+                        onClick={() => open({ type: "debt", debt })}
+                      >
+                        <Pencil size={16} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
       <section className="panel household-total">
         <div className="section-title">
           <div>
             <h2>Podział budżetu · {periodLabel(period)}</h2>
             <p>
-              Sumujemy tylko koszty przypadające w tym okresie z uzupełnionym
-              podziałem.
+              Sumujemy koszty z uzupełnionym podziałem i wspólne raty
+              przypadające w tym okresie.
             </p>
           </div>
         </div>

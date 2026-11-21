@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Check, ChevronRight, Layers } from "lucide-react";
-import { currentPeriod, isSubscription } from "../server/domain.mjs";
+import { canSettlePeriod, isSubscription } from "../server/domain.mjs";
 import { Modal, Money, NoteTooltip } from "./components";
 import { prettyDate, periodLabel } from "./format";
 import type { Row, State } from "./types";
@@ -56,7 +56,11 @@ export default function SubscriptionSummary({
           {transfer && (
             <button
               className={`settle-check ${count === rows.length ? "checked" : ""}`}
-              disabled={busy || total === 0 || period > currentPeriod()}
+              disabled={
+                busy ||
+                total === 0 ||
+                (count !== rows.length && !canSettlePeriod(state, period))
+              }
               aria-label={`${count === rows.length ? "Cofnij przelew" : "Oznacz przelew"}: Subskrypcje`}
               aria-pressed={count === rows.length}
               onClick={() => transfer(count !== rows.length)}

@@ -83,7 +83,8 @@ test("zmiana powtarzanej kwoty pokazuje poprzednią, a jednorazowa pozycja nie p
   assert.equal(patrykOwnRows(state, "2026-09")[0].amount, 5000);
   assert.equal(patrykOwnRows(state, "2026-11").length, 0);
 });
-test("średnie wypłaty i wydatki pomijają brak wypłaty i przyszłe okresy", () => {
+test("średnie wypłaty i wydatki pomijają brak wypłaty i przyszłe okresy", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now });
   let state = home();
   state = income(state, "2026-09", 400000);
   state = income(state, "2026-10", 600000);

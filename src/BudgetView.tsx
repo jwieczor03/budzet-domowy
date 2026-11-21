@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import {
   balances,
+  canSettlePeriod,
   currentPeriod,
   money,
   overdueRows,
@@ -112,7 +113,9 @@ export default function BudgetView({
             <button
               className={`settle-check ${done ? "checked" : ""}`}
               disabled={
-                busy || row.amount === 0 || row.period > currentPeriod()
+                busy ||
+                row.amount === 0 ||
+                (!done && !canSettlePeriod(state, row.period))
               }
               onClick={() => settle(row)}
               aria-label={`${done ? "Cofnij rozdysponowanie" : "Oznacz jako rozdysponowane"}: ${row.name}`}

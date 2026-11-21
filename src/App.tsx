@@ -116,7 +116,7 @@ const budgetNav = personalPages.map((id) => ({
 const titles: Record<Page, [string, string]> = {
   start: [
     "Finanse na pierwszy rzut oka",
-    "Plan poprzedniego, bieżącego i następnego okresu oraz zapisane oszczędności.",
+    "Plan rozliczanego okresu i dwóch kolejnych oraz zapisane oszczędności.",
   ],
   "patryk-savings": [
     "Oszczędności Patryka",
@@ -292,6 +292,7 @@ export default function App() {
       shiftPeriod(currentPeriod(), 3),
       period,
       ...(state ? knownPeriods(state) : []),
+      ...(state?.settings.startPeriod ? [state.settings.startPeriod] : []),
     ]),
   ].sort();
   const late = state ? (overdueRows(state) as Row[]) : [];
@@ -583,6 +584,37 @@ export default function App() {
             </div>
           )}
         </header>
+        {page === "budget" && state && (
+          <div className="start-period-setting">
+            <p>
+              {state.settings.startPeriod === period
+                ? "Ten okres jest pierwszy na Start. Możesz go rozliczać już teraz."
+                : `Pierwszy okres na Start: ${periodLabel(state.settings.startPeriod ?? currentPeriod())}.`}
+            </p>
+            <Button
+              tone="secondary"
+              disabled={busy || state.settings.startPeriod === period}
+              onClick={() =>
+                void act({ type: "setStartPeriod", period }).catch(() => {})
+              }
+            >
+              Pokaż jako pierwszy na Start
+            </Button>
+            {state.settings.startPeriod && (
+              <Button
+                tone="ghost"
+                disabled={busy}
+                onClick={() =>
+                  void act({ type: "setStartPeriod", period: null }).catch(
+                    () => {},
+                  )
+                }
+              >
+                Ustaw według daty
+              </Button>
+            )}
+          </div>
+        )}
         {snapshot?.local && (
           <div className="local-notice">
             <ShieldCheck size={16} />

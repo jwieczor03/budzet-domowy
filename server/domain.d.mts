@@ -16,6 +16,12 @@ export function money(value: number): string;
 export function parseMoney(value: string): number;
 export function balances(state: State): Record<string, number>;
 export function rowsForPeriod(state: State, period: string): Row[];
+export function canSettlePeriod(
+  state: State,
+  period: string,
+  day?: string,
+): boolean;
+export function startPeriods(state: State, day?: string): string[];
 export function knownPeriods(state: State): string[];
 export function overdueRows(state: State, day?: string): Row[];
 export function summary(

@@ -564,6 +564,7 @@ export function DebtForm({
   const [installment, setInstallment] = useState(
     version ? amountInput(version.amount) : "",
   );
+  const [household, setHousehold] = useState(version?.household ?? false);
   const [day, setDay] = useState(version?.dueDay ? String(version.dueDay) : "");
   const [start, setStart] = useState(
     existing?.templateId &&
@@ -612,6 +613,7 @@ export function DebtForm({
                   amount: positiveAmount(installment),
                   day: +day,
                   start,
+                  household,
                 },
               }
             : {}),
@@ -636,6 +638,22 @@ export function DebtForm({
           hint="Przy nowym kredycie: cała kwota. Przy trwającym: aktualny pozostały dług."
         />
       )}
+      <Select
+        label="Rodzaj rat"
+        value={household ? "shared" : "private"}
+        onChange={(value) =>
+          change(() => {
+            setScheduleDirty(true);
+            setHousehold(value === "shared");
+          })
+        }
+      >
+        <option value="private">Prywatne — tylko Mój budżet</option>
+        <option value="shared">Wspólne — Mój budżet i Dom</option>
+      </Select>
+      <p className="hint">
+        Wspólne raty pojawią się też w podziale kosztów domu jako Twoja część.
+      </p>
       <div className="form-grid">
         <Field
           label="Miesięczna rata (zł)"

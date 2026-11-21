@@ -2947,3 +2947,15 @@ input[type="radio"] {
     min-width: 36px;
   }
 }
+
+.start-period-setting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 24px;
+}
+.start-period-setting p {
+  margin: 0;
+  color: var(--muted);
+}
