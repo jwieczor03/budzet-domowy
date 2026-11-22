@@ -126,6 +126,7 @@ export const accountNames: Record<string, string> = {
 };
 
 export type Debt = {
+  archived?: boolean;
   id: string;
   name: string;
   initial: number;

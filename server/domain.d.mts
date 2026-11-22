@@ -1,5 +1,6 @@
 import type {
   State,
+  Debt,
   PatrykExpense,
   Row,
   HouseholdCost,
@@ -73,3 +74,5 @@ export function patrykSavingsBalance(state: State): number;
 
 export function isSubscription(row: Row): boolean;
 export function subscriptionRows(state: State, period: string): Row[];
+
+export function activeDebts(state: State): Debt[];

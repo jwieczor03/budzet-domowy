@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   applyAction,
+  activeDebts,
   balances,
   canSettlePeriod,
   currentPeriod,
@@ -790,4 +791,68 @@ test("8 listopada: subskrypcje wybranego listopada można rozliczyć i cofnąć"
   state = act(restored, { type: "setStartPeriod", period: null });
   state = act(state, { type: "settleSubscriptions", period, settled: false });
   assert.equal(state.settlements.length, 0);
+});
+
+test("usunięcie spłaconych rat zachowuje historię, salda i kopię", () => {
+  let state = scheduledDebt();
+  const paidRow = rowsForPeriod(state, period)[0];
+  state = settle(state, paidRow.id);
+  state = apply(state, {
+    type: "overpayDebt",
+    debtId: "car",
+    amount: 15000,
+    date: "2026-11-10",
+    note: "Spłata",
+    fromBudget: true,
+  });
+  const before = state;
+  state = apply(state, { type: "deleteDebt", debtId: "car" });
+  assert.equal(activeDebts(state).length, 0);
+  assert.deepEqual(balances(state), balances(before));
+  assert.deepEqual(state.settlements, before.settlements);
+  assert.deepEqual(state.transactions, before.transactions);
+  assert.deepEqual(summary(state, period), summary(before, period));
+  assert.deepEqual(rowsForPeriod(state, period), rowsForPeriod(before, period));
+  assert.equal(rowsForPeriod(state, "2026-12").length, 0);
+  assert.deepEqual(validateBackup(exportBackup(state)), state);
+  const retried = apply(state, { type: "deleteDebt", debtId: "car" });
+  assert.equal(activeDebts(retried).length, 0);
+  state = settle(state, paidRow.id, false);
+  assert.equal(activeDebts(state)[0].id, "car");
+  assert.equal(state.obligations[0].archived, undefined);
+  assert.equal(balances(state)["debt:car"], 10000);
+  assert.equal(rowsForPeriod(state, period)[0].amount, 10000);
+});
+
+test("usuwanie rat wymaga istniejącego zobowiązania z zerowym saldem", () => {
+  const state = scheduledDebt();
+  assert.throws(
+    () => apply(state, { type: "deleteDebt", debtId: "missing" }),
+    /Nie znaleziono/,
+  );
+  assert.throws(
+    () => apply(state, { type: "deleteDebt", debtId: "car" }),
+    /w całości spłacone/,
+  );
+  assert.equal(state.obligations[0].archived, undefined);
+  assert.equal(activeDebts(validateBackup(exportBackup(state))).length, 1);
+});
+
+test("usunięcie starego zobowiązania ukrywa nierozliczone raty bez harmonogramu", () => {
+  let state = apply(emptyState(), {
+    type: "saveDebt",
+    debt: { id: "legacy", name: "Stara rata", initial: 10000 },
+  });
+  state = expense(
+    state,
+    row("legacy-row", 10000, { kind: "debt", debtId: "legacy" }),
+    true,
+  );
+  state = settle(state, rowsForPeriod(state, period)[0].id);
+  state = apply(state, { type: "deleteDebt", debtId: "legacy" });
+  assert.equal(rowsForPeriod(state, period).length, 1);
+  assert.equal(rowsForPeriod(state, "2026-12").length, 0);
+  state = settle(state, rowsForPeriod(state, period)[0].id, false);
+  assert.equal(activeDebts(state).length, 1);
+  assert.equal(rowsForPeriod(state, "2026-12").length, 1);
 });

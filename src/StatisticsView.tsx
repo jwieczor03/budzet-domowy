@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { balances, currentPeriod } from "../server/domain.mjs";
+import { activeDebts, balances, currentPeriod } from "../server/domain.mjs";
 import { Button, Empty, Money } from "./components";
 import { periodLabel } from "./format";
 import { categories, type State } from "./types";
@@ -17,6 +17,7 @@ export default function StatisticsView({
   const stats = periodStatistics(state, period, mode);
   const periods = comparisonPeriods(state, period);
   const balance = balances(state);
+  const debts = activeDebts(state);
   const percent = (part: number, total: number) =>
     total ? Math.round((part / total) * 100) : 0;
   return (
@@ -255,9 +256,9 @@ export default function StatisticsView({
               <p>Raty i nadpłaty pomniejszają pozostały dług.</p>
             </div>
           </div>
-          {state.obligations.length ? (
+          {debts.length ? (
             <div className="stats-bars">
-              {state.obligations.map((debt) => (
+              {debts.map((debt) => (
                 <div className="stats-bar-row" key={debt.id}>
                   <div>
                     <span>{debt.name}</span>

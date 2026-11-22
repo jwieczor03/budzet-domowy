@@ -7,7 +7,7 @@ import {
 } from "./PatrykForms";
 import HouseholdView from "./HouseholdView";
 import { HouseholdCostForm, SharedEntryForm } from "./HouseholdForms";
-import GoalsView, { GoalGroupForm } from "./GoalsView";
+import { GoalGroupForm } from "./GoalsView";
 import StatisticsView from "./StatisticsView";
 import RecurringView from "./RecurringView";
 import { DebtPaymentInfo } from "./DebtPaymentInfo";
@@ -32,12 +32,14 @@ import {
   Settings,
   ShieldCheck,
   SlidersHorizontal,
+  Trash2,
   Upload,
   UserRound,
   Wallet,
 } from "lucide-react";
 import {
   balances,
+  activeDebts,
   currentPeriod,
   knownPeriods,
   money,
@@ -68,7 +70,6 @@ type Page =
   | "patryk"
   | "settings"
   | "stats"
-  | "goals"
   | "home-costs"
   | "home-stats"
   | "patryk-savings"
@@ -89,11 +90,10 @@ const nav = [
     icon: UserRound,
   },
   { id: "patryk-stats" as const, label: "Statystyki Patryka", icon: UserRound },
-  { id: "goals" as const, label: "Cele i przelewy", icon: ListChecks },
   { id: "stats" as const, label: "Statystyki", icon: ListChecks },
   { id: "settings" as const, label: "Ustawienia", icon: Settings },
 ];
-const personalPages = ["budget", "fixed", "debts", "savings", "goals", "stats"];
+const personalPages = ["budget", "fixed", "debts", "savings", "stats"];
 const homePages = ["home", "home-costs", "home-stats"];
 const homeNav = [
   { id: "home" as const, label: "Wspólne konto" },
@@ -134,7 +134,6 @@ const titles: Record<Page, [string, string]> = {
     "Statystyki wspólnego konta",
     "Wpływy, wydatki i zmiany salda z zapisanej historii.",
   ],
-  goals: ["Cele i przelewy", "Sprawdź, ile powinno trafić na każdy cel."],
   stats: [
     "Statystyki",
     "Porównaj miesiące i zobacz, na co przeznaczasz pieniądze.",
@@ -284,6 +283,7 @@ export default function App() {
   const balance = state
     ? (balances(state) as Record<string, number>)
     : { savings: 0, bonds: 0, shared: 0 };
+  const debts = state ? activeDebts(state) : [];
   const periods = [
     ...new Set([
       currentPeriod(),
@@ -547,7 +547,6 @@ export default function App() {
             "patryk-savings",
             "patryk-stats",
             "stats",
-            "goals",
           ].includes(page) && (
             <div className="period-picker">
               <button
@@ -688,15 +687,6 @@ export default function App() {
                 selectPeriod={(p) => navigate(page, p)}
               />
             )}
-            {page === "goals" && (
-              <GoalsView
-                state={state}
-                period={period}
-                busy={busy}
-                open={setDialog}
-                act={act}
-              />
-            )}
             {page === "stats" && (
               <StatisticsView
                 state={state}
@@ -808,7 +798,7 @@ export default function App() {
                   <div>
                     <p className="muted">Łącznie pozostało do spłaty</p>
                     <Money
-                      value={state.obligations.reduce(
+                      value={debts.reduce(
                         (a, d) => a + balance[`debt:${d.id}`],
                         0,
                       )}
@@ -820,9 +810,9 @@ export default function App() {
                     Dodaj zobowiązanie
                   </Button>
                 </div>
-                {state.obligations.length ? (
+                {debts.length ? (
                   <div className="account-grid">
-                    {state.obligations.map((d) => (
+                    {debts.map((d) => (
                       <section className="panel account-card" key={d.id}>
                         <div className="section-title">
                           <h2>{d.name}</h2>
@@ -877,6 +867,28 @@ export default function App() {
                             <SlidersHorizontal size={16} />
                             Korekta salda
                           </Button>
+                          {balance[`debt:${d.id}`] === 0 && (
+                            <Button
+                              tone="danger"
+                              onClick={() =>
+                                confirm(
+                                  "Usunąć spłacone zobowiązanie?",
+                                  <p>
+                                    „{d.name}” zniknie z listy zobowiązań.
+                                    Historia wpłat i rozliczone raty pozostaną
+                                    zachowane. Cofnięcie spłaty przywróci
+                                    zobowiązanie na listę.
+                                  </p>,
+                                  { type: "deleteDebt", debtId: d.id },
+                                  "Usuń zobowiązanie",
+                                  true,
+                                )
+                              }
+                            >
+                              <Trash2 size={16} />
+                              Usuń spłacone zobowiązanie
+                            </Button>
+                          )}
                           {!d.templateId && (
                             <Button
                               tone="ghost"

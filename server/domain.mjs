@@ -104,6 +104,7 @@ const debtSchema = z
     paymentAccount: z.string().trim().max(80).optional(),
     paymentTitle: z.string().trim().max(140).optional(),
     templateId: id.optional(),
+    archived: z.boolean().optional(),
   })
   .strict();
 const goalMemberSchema = z
@@ -511,14 +512,24 @@ function rawRowsForPeriod(state, period) {
 }
 // Forecast pending installments against the actual remaining principal. Paid snapshots stay intact.
 export function rowsForPeriod(state, period) {
+  const remaining = balances(state);
+  const paid = new Set(state.settlements.map((s) => s.row.id));
+  const archived = new Set(
+    state.obligations
+      .filter((d) => d.archived && remaining[`debt:${d.id}`] === 0)
+      .map((d) => d.id),
+  );
+  const rowsAt = (cursor) =>
+    rawRowsForPeriod(state, cursor).filter(
+      (row) =>
+        row.kind !== "debt" || !archived.has(row.debtId) || paid.has(row.id),
+    );
   const managed = new Map(
     state.obligations
       .filter((d) => d.templateId)
       .map((d) => [d.id, d.templateId]),
   );
-  if (!managed.size) return rawRowsForPeriod(state, period);
-  const remaining = balances(state);
-  const paid = new Set(state.settlements.map((s) => s.row.id));
+  if (!managed.size) return rowsAt(period);
   const starts = [
     ...state.recurring.flatMap((t) => t.versions.map((v) => v.from)),
     ...state.expenses.map((r) => r.period),
@@ -527,7 +538,7 @@ export function rowsForPeriod(state, period) {
   const first = starts.sort()[0];
   let result = [];
   for (let cursor = first; cursor <= period; cursor = shiftPeriod(cursor, 1)) {
-    const rows = rawRowsForPeriod(state, cursor);
+    const rows = rowsAt(cursor);
     for (const row of rows)
       if (
         row.kind === "debt" &&
@@ -820,6 +831,7 @@ const actionSchemas = {
         .optional(),
     })
     .strict(),
+  deleteDebt: z.object({ type: z.literal("deleteDebt"), debtId: id }).strict(),
   overpayDebt: z
     .object({
       type: z.literal("overpayDebt"),
@@ -1713,6 +1725,7 @@ export function applyAction(inputState, input, operationId, now = new Date()) {
     );
     const debt = {
       ...action.debt,
+      archived: existing?.archived,
       ...(existing?.templateId ? { templateId: existing.templateId } : {}),
     };
     if (action.schedule) {
@@ -1765,6 +1778,16 @@ export function applyAction(inputState, input, operationId, now = new Date()) {
     }
     upsert(state.obligations, debt);
     label = "Zapisano zobowiązanie";
+  } else if (action.type === "deleteDebt") {
+    const debt = state.obligations.find((d) => d.id === action.debtId);
+    requireThat(debt, "Nie znaleziono zobowiązania.");
+    requireThat(
+      balances(state)[`debt:${debt.id}`] === 0,
+      "Możesz usunąć tylko w całości spłacone zobowiązanie.",
+    );
+    // Retain the account and schedule so historical rows and reversals stay valid.
+    debt.archived = true;
+    label = "Usunięto spłacone zobowiązanie";
   } else if (action.type === "overpayDebt") {
     const debt = state.obligations.find((d) => d.id === action.debtId);
     requireThat(debt, "Wybierz istniejące zobowiązanie.");
@@ -1954,6 +1977,11 @@ export function applyAction(inputState, input, operationId, now = new Date()) {
           state.settlements.some((s) => s.row.id === m.ref),
     ),
   }));
+  // Reversing a payment must bring the outstanding obligation back into view.
+  const finalBalances = balances(state);
+  for (const debt of state.obligations)
+    if (debt.archived && finalBalances[`debt:${debt.id}`] > 0)
+      delete debt.archived;
   state.audit.push({
     id: operationId,
     at: now.toISOString(),
@@ -1970,4 +1998,11 @@ export function startPeriods(state, day = today()) {
 
 export function canSettlePeriod(state, period, day = today()) {
   return period <= currentPeriod(day) || period === state.settings.startPeriod;
+}
+
+export function activeDebts(state) {
+  const balance = balances(state);
+  return state.obligations.filter(
+    (debt) => !debt.archived || balance[`debt:${debt.id}`] > 0,
+  );
 }

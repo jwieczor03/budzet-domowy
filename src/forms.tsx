@@ -2,6 +2,7 @@ import { useState } from "react";
 import { periodLabel } from "./format";
 import { Plus, Trash2 } from "lucide-react";
 import {
+  activeDebts,
   currentPeriod,
   dueDate as recurringDueDate,
   parseMoney,
@@ -390,7 +391,7 @@ export function IncomeForm({
               onChange={(v) =>
                 updateSplit(i, {
                   destination: v as typeof s.destination,
-                  debtId: v === "debt" ? state.obligations[0]?.id : undefined,
+                  debtId: v === "debt" ? activeDebts(state)[0]?.id : undefined,
                 })
               }
             >
@@ -415,11 +416,17 @@ export function IncomeForm({
               onChange={(v) => updateSplit(i, { debtId: v })}
             >
               <option value="">Wybierz zobowiązanie</option>
-              {state.obligations.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                </option>
-              ))}
+              {state.obligations
+                .filter(
+                  (d) =>
+                    activeDebts(state).some((active) => active.id === d.id) ||
+                    d.id === s.debtId,
+                )
+                .map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
             </Select>
           )}
           {splits.length > 1 && (
