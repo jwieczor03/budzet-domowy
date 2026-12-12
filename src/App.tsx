@@ -653,8 +653,9 @@ export default function App() {
         </div>
         {loading ? (
           <div className="loading">
-            <LoaderCircle className="spin" />
-            <p>Otwieram Twój budżet…</p>
+            <p className="loading-indicator" role="status">
+              Otwieram Twój budżet…
+            </p>
           </div>
         ) : !state ? (
           <Empty

@@ -2,3 +2,61 @@ html {
   background: #101114;
   color-scheme: dark;
 }
+
+.module-launch {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  padding: 24px;
+  color: #b0b5c0;
+  font:
+    1rem/1.45 system-ui,
+    sans-serif;
+  text-align: center;
+}
+
+.loading-indicator {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 0;
+}
+
+.loading-indicator::before {
+  content: "";
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .loading-indicator {
+    animation: loading-appear 120ms ease-out 150ms both;
+  }
+
+  .loading-indicator::before {
+    animation: loading-rotate 800ms linear infinite;
+  }
+}
+
+@keyframes loading-appear {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes loading-rotate {
+  to {
+    transform: rotate(1turn);
+  }
+}

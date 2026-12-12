@@ -1,10 +1,6 @@
 import { createRoot } from "react-dom/client";
-import { lazy, Suspense } from "react";
 import Home from "./Home";
 import "./styles.css";
-
-const App = lazy(() => import("./App"));
-const ActivityApp = lazy(() => import("./ActivityApp"));
 
 const params = new URLSearchParams(location.search);
 const module = params.get("module");
@@ -20,14 +16,25 @@ document.title = budget
     ? "Aktywność — Moja przestrzeń"
     : "Home — Moja przestrzeń";
 
-createRoot(document.getElementById("root")!).render(
-  <Suspense
-    fallback={
-      <main className="module-loading" role="status">
-        Ładowanie {activity ? "Aktywności" : "Budżetu"}…
-      </main>
-    }
-  >
-    {activity ? <ActivityApp /> : budget ? <App /> : <Home />}
-  </Suspense>,
-);
+const root = createRoot(document.getElementById("root")!);
+
+async function openModule() {
+  try {
+    const Module = activity
+      ? (await import("./ActivityApp")).default
+      : budget
+        ? (await import("./App")).default
+        : Home;
+    root.render(<Module />);
+  } catch (error) {
+    console.error("Nie udało się załadować widoku.", error);
+    root.render(
+      <main className="module-launch">
+        <p role="alert">Nie udało się załadować widoku.</p>
+        <a href={location.href}>Odśwież stronę</a>
+      </main>,
+    );
+  }
+}
+
+void openModule();

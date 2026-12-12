@@ -1324,7 +1324,11 @@ export default function ActivityApp() {
             Ponów odczyt
           </button>
         ) : (
-          <p role="status">Ładowanie danych…</p>
+          <div className="act-card">
+            <p className="loading-indicator" role="status">
+              Ładowanie danych…
+            </p>
+          </div>
         )
       ) : (
         <>

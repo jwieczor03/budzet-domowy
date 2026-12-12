@@ -17,14 +17,6 @@ html.module-theme {
   background: #555d6c;
 }
 
-.module-loading {
-  padding: 24px;
-}
-
-.module-theme .module-loading {
-  color: #f5f5f7;
-}
-
 .module-shell {
   --panel-bg: #101114;
   --panel-card: #1b1d22;
