@@ -1,0 +1,34 @@
+{
+  "schemaVersion": "1.0",
+  "generatedAt": "2026-12-12T12:00:00Z",
+  "timezone": "Europe/Warsaw",
+  "start": "2027-01-04",
+  "end": "2027-01-10",
+  "id": "przyklad-2027-s",
+  "kind": "activity-schedule",
+  "activities": [
+    {
+      "id": "silownia-1",
+      "date": "2027-01-04",
+      "time": "18:00",
+      "duration": 60,
+      "title": "Trening A",
+      "type": "gym",
+      "workoutId": "trening-a"
+    }
+  ],
+  "steps": [
+    {
+      "date": "2027-01-04",
+      "goal": 6000
+    }
+  ],
+  "stages": [
+    {
+      "id": "etap-1",
+      "name": "Etap 1",
+      "start": "2027-01-04",
+      "end": "2027-01-10"
+    }
+  ]
+}

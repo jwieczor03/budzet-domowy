@@ -10,6 +10,12 @@ export function localDatabase(path) {
       "utf8",
     ),
   );
+  sqlite.exec(
+    readFileSync(
+      new URL("../migrations/0002_activity.sql", import.meta.url),
+      "utf8",
+    ),
+  );
   function prepare(sql, params = []) {
     const statement = sqlite.prepare(sql);
     return {

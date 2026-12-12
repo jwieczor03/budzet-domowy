@@ -1,3 +1,5 @@
+import { calendarForState } from "./activity-calendar.mjs";
+import { applyActivityAction, emptyActivity } from "./activity.mjs";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { z } from "zod";
 import {
@@ -17,7 +19,7 @@ const envelope = z
   })
   .strict();
 
-export function secured(response) {
+export function secured(response, activity = false) {
   const headers = new Headers(response.headers);
   headers.set("Cache-Control", "no-store");
   headers.set("X-Content-Type-Options", "nosniff");
@@ -30,7 +32,7 @@ export function secured(response) {
   headers.set("Strict-Transport-Security", "max-age=31536000");
   headers.set(
     "Content-Security-Policy",
-    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; worker-src 'self'; manifest-src 'self'",
+    `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:${activity ? " https:" : ""}; font-src 'self'; connect-src 'self'; ${activity ? "frame-src https://www.youtube-nocookie.com; " : ""}object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; worker-src 'self'; manifest-src 'self'`,
   );
   return new Response(response.body, { status: response.status, headers });
 }
@@ -156,6 +158,73 @@ async function digest(value) {
 export default {
   async fetch(request, env) {
     try {
+      const feedUrl = new URL(request.url);
+      const feedMatch = feedUrl.pathname.match(
+        /^\/api\/activity\/calendar\/([a-f0-9]{64})\.ics$/,
+      );
+      if (feedMatch && request.method === "GET") {
+        if (!env.DB) return json({ error: "Brak bazy." }, 503);
+        const tokenHash = await digest(feedMatch[1]);
+        const key = await env.DB.prepare(
+          "SELECT token_hash FROM activity_calendar_key WHERE id = 1 AND token_hash = ?",
+        )
+          .bind(tokenHash)
+          .first();
+        if (!key) return json({ error: "Nie znaleziono kalendarza." }, 404);
+        const row = await env.DB.prepare(
+          "SELECT revision, document FROM activity_state WHERE id = 1",
+        ).first();
+        if (!row) return json({ error: "Brak danych kalendarza." }, 404);
+        const state = JSON.parse(row.document);
+        return secured(
+          new Response(
+            calendarForState(
+              state,
+              state.updatedAt || "2020-01-01T00:00:00Z",
+              row.revision,
+            ),
+            { headers: { "Content-Type": "text/calendar; charset=utf-8" } },
+          ),
+        );
+      }
+      const stepsMatch = feedUrl.pathname.match(
+        /^\/api\/activity\/steps\/([a-f0-9]{64})$/,
+      );
+      if (stepsMatch && request.method === "POST") {
+        if (!env.DB) return json({ error: "Brak bazy." }, 503);
+        const key = await env.DB.prepare(
+          "SELECT token_hash FROM activity_steps_key WHERE id = 1 AND token_hash = ?",
+        )
+          .bind(await digest(stepsMatch[1]))
+          .first();
+        if (!key) return json({ error: "Nie znaleziono połączenia." }, 404);
+        const input = z
+          .object({
+            date: z.iso.date(),
+            count: z.number().int().min(0).max(200000),
+          })
+          .strict()
+          .parse(await bodyJSON(request));
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const row = await env.DB.prepare(
+            "SELECT revision, document FROM activity_state WHERE id = 1",
+          ).first();
+          if (!row) return json({ error: "Brak danych Aktywności." }, 404);
+          const state = applyActivityAction(
+            JSON.parse(row.document),
+            { type: "steps", ...input },
+            input.date,
+          );
+          const changed = await env.DB.prepare(
+            "UPDATE activity_state SET document = ?, revision = revision + 1 WHERE id = 1 AND revision = ? RETURNING revision",
+          )
+            .bind(JSON.stringify(state), row.revision)
+            .all();
+          if (changed.results.length)
+            return json({ ok: true, date: input.date, count: input.count });
+        }
+        return json({ error: "Konflikt zapisu. Ponów synchronizację." }, 409);
+      }
       const identity = await authorize(request, env);
       if (!identity)
         return json(
@@ -169,13 +238,186 @@ export default {
       const url = new URL(request.url);
       if (!url.pathname.startsWith("/api/")) {
         if (!env.ASSETS) return json({ error: "Nie znaleziono strony." }, 404);
-        return secured(await env.ASSETS.fetch(request));
+        return secured(
+          await env.ASSETS.fetch(request),
+          url.searchParams.get("module") === "activity",
+        );
       }
       if (!env.DB)
         return json(
           { error: "Baza danych nie jest jeszcze skonfigurowana." },
           503,
         );
+      if (
+        url.pathname === "/api/activity/steps-key" &&
+        request.method === "POST"
+      ) {
+        const origin = isLocal(request, env)
+          ? "http://127.0.0.1:5173"
+          : url.origin;
+        if (
+          request.headers.get("Origin") !== origin ||
+          request.headers.get("X-Activity-Request") !== "1"
+        )
+          return json({ error: "Nieprawidłowe pochodzenie żądania." }, 403);
+        await env.DB.prepare(
+          "INSERT OR IGNORE INTO activity_state (id, revision, document) VALUES (1, 0, ?)",
+        )
+          .bind(JSON.stringify(emptyActivity()))
+          .run();
+        const token = Array.from(
+          crypto.getRandomValues(new Uint8Array(32)),
+          (b) => b.toString(16).padStart(2, "0"),
+        ).join("");
+        await env.DB.prepare(
+          "INSERT INTO activity_steps_key (id, token_hash) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET token_hash = excluded.token_hash",
+        )
+          .bind(await digest(token))
+          .run();
+        return json({ url: `${origin}/api/activity/steps/${token}` });
+      }
+      if (
+        url.pathname === "/api/activity/calendar-key" &&
+        request.method === "POST"
+      ) {
+        const origin = isLocal(request, env)
+          ? "http://127.0.0.1:5173"
+          : url.origin;
+        if (
+          request.headers.get("Origin") !== origin ||
+          request.headers.get("X-Activity-Request") !== "1"
+        )
+          return json({ error: "Nieprawidłowe pochodzenie żądania." }, 403);
+        await env.DB.prepare(
+          "INSERT OR IGNORE INTO activity_state (id, revision, document) VALUES (1, 0, ?)",
+        )
+          .bind(JSON.stringify(emptyActivity()))
+          .run();
+        const bytes = crypto.getRandomValues(new Uint8Array(32));
+        const token = Array.from(bytes, (b) =>
+          b.toString(16).padStart(2, "0"),
+        ).join("");
+        await env.DB.prepare(
+          "INSERT INTO activity_calendar_key (id, token_hash) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET token_hash = excluded.token_hash",
+        )
+          .bind(await digest(token))
+          .run();
+        return json({ url: `${origin}/api/activity/calendar/${token}.ics` });
+      }
+      if (
+        url.pathname === "/api/activity/state" ||
+        url.pathname === "/api/activity/actions"
+      ) {
+        await env.DB.prepare(
+          "INSERT OR IGNORE INTO activity_state (id, revision, document) VALUES (1, 0, ?)",
+        )
+          .bind(JSON.stringify(emptyActivity()))
+          .run();
+        const row = await env.DB.prepare(
+          "SELECT revision, document FROM activity_state WHERE id = 1",
+        ).first();
+        if (request.method === "GET" && url.pathname === "/api/activity/state")
+          return json({
+            revision: row.revision,
+            state: JSON.parse(row.document),
+          });
+        if (
+          request.method !== "POST" ||
+          url.pathname !== "/api/activity/actions"
+        )
+          return json({ error: "Nie znaleziono operacji." }, 404);
+        const expectedOrigin = isLocal(request, env)
+          ? "http://127.0.0.1:5173"
+          : url.origin;
+        if (
+          request.headers.get("Origin") !== expectedOrigin ||
+          request.headers.get("X-Activity-Request") !== "1"
+        )
+          return json({ error: "Nieprawidłowe pochodzenie żądania." }, 403);
+        const input = envelope.parse(await bodyJSON(request));
+        const hash = await digest(input.action);
+        const receipt = await env.DB.prepare(
+          "SELECT action_hash FROM activity_operations WHERE id = ?",
+        )
+          .bind(input.operationId)
+          .first();
+        if (receipt) {
+          if (receipt.action_hash !== hash)
+            return json(
+              { error: "Klucz operacji użyty dla innych danych." },
+              409,
+            );
+          return json({
+            revision: row.revision,
+            state: JSON.parse(row.document),
+          });
+        }
+        if (input.revision !== row.revision)
+          return json(
+            {
+              error: "Dane zmieniły się na innym urządzeniu.",
+              code: "CONFLICT",
+            },
+            409,
+          );
+        let state;
+        try {
+          const today = new Intl.DateTimeFormat("en-CA", {
+            timeZone: "Europe/Warsaw",
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+          }).format(new Date());
+          state = applyActivityAction(
+            JSON.parse(row.document),
+            input.action,
+            today,
+          );
+        } catch (error) {
+          return json(
+            {
+              error:
+                error instanceof Error
+                  ? error.message
+                  : "Niepoprawna operacja.",
+            },
+            422,
+          );
+        }
+        const nextRevision = row.revision + 1;
+        const results = await env.DB.batch([
+          env.DB.prepare(
+            "UPDATE activity_state SET revision = ?, document = ? WHERE id = 1 AND revision = ? RETURNING revision",
+          ).bind(nextRevision, JSON.stringify(state), row.revision),
+          env.DB.prepare(
+            "INSERT OR IGNORE INTO activity_operations (id, action_hash, revision) SELECT ?, ?, ? WHERE changes() = 1",
+          ).bind(input.operationId, hash, nextRevision),
+        ]);
+        if (!results[0].results?.length) {
+          const repeated = await env.DB.prepare(
+            "SELECT action_hash FROM activity_operations WHERE id = ?",
+          )
+            .bind(input.operationId)
+            .first();
+          if (repeated?.action_hash === hash) {
+            const current = await env.DB.prepare(
+              "SELECT revision, document FROM activity_state WHERE id = 1",
+            ).first();
+            return json({
+              revision: current.revision,
+              state: JSON.parse(current.document),
+            });
+          }
+          return json(
+            {
+              error: "Dane zmieniły się na innym urządzeniu.",
+              code: "CONFLICT",
+            },
+            409,
+          );
+        }
+        return json({ revision: row.revision + 1, state });
+      }
       if (
         request.method === "GET" &&
         (url.pathname === "/api/state" || url.pathname === "/api/backup")

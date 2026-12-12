@@ -1,0 +1,64 @@
+{
+  "schemaVersion": "1.0",
+  "kind": "activity-plan",
+  "id": "przyklad-2027",
+  "generatedAt": "2026-12-12T12:00:00Z",
+  "timezone": "Europe/Warsaw",
+  "start": "2027-01-04",
+  "end": "2027-01-10",
+  "activities": [
+    {
+      "id": "silownia-1",
+      "date": "2027-01-04",
+      "time": "18:00",
+      "duration": 60,
+      "title": "Trening A",
+      "type": "gym",
+      "workoutId": "trening-a"
+    }
+  ],
+  "workouts": [
+    {
+      "id": "trening-a",
+      "name": "Trening A",
+      "type": "gym",
+      "exercises": [
+        {
+          "id": "przysiad",
+          "name": "Przysiad",
+          "instruction": "Wykonaj przysiad w kontrolowanym tempie.",
+          "sets": 3,
+          "reps": 10,
+          "weight": 20,
+          "weightStep": 2.5,
+          "weightMax": 80,
+          "repsStep": 1,
+          "repsMax": 15,
+          "dumbbell": false
+        }
+      ]
+    }
+  ],
+  "recipes": [
+    {
+      "id": "owsianka",
+      "name": "Owsianka",
+      "ingredients": [
+        { "id": "platki", "name": "Płatki owsiane", "amount": 60, "unit": "g" }
+      ],
+      "instructions": "Ugotuj płatki."
+    }
+  ],
+  "meals": [
+    { "date": "2027-01-04", "type": "Śniadanie", "recipeId": "owsianka" }
+  ],
+  "steps": [{ "date": "2027-01-04", "goal": 6000 }],
+  "stages": [
+    {
+      "id": "etap-1",
+      "name": "Etap 1",
+      "start": "2027-01-04",
+      "end": "2027-01-10"
+    }
+  ]
+}

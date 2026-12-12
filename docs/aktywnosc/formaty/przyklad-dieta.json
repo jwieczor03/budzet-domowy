@@ -1,0 +1,31 @@
+{
+  "schemaVersion": "1.0",
+  "generatedAt": "2026-12-12T12:00:00Z",
+  "timezone": "Europe/Warsaw",
+  "start": "2027-01-04",
+  "end": "2027-01-10",
+  "id": "przyklad-2027-d",
+  "kind": "activity-diet",
+  "recipes": [
+    {
+      "id": "owsianka",
+      "name": "Owsianka",
+      "ingredients": [
+        {
+          "id": "platki",
+          "name": "Płatki owsiane",
+          "amount": 60,
+          "unit": "g"
+        }
+      ],
+      "instructions": "Ugotuj płatki."
+    }
+  ],
+  "meals": [
+    {
+      "date": "2027-01-04",
+      "type": "Śniadanie",
+      "recipeId": "owsianka"
+    }
+  ]
+}

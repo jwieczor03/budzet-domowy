@@ -1,0 +1,31 @@
+{
+  "schemaVersion": "1.0",
+  "generatedAt": "2026-12-12T12:00:00Z",
+  "timezone": "Europe/Warsaw",
+  "start": "2027-01-04",
+  "end": "2027-01-10",
+  "id": "przyklad-2027-w",
+  "kind": "activity-workouts",
+  "workouts": [
+    {
+      "id": "trening-a",
+      "name": "Trening A",
+      "type": "gym",
+      "exercises": [
+        {
+          "id": "przysiad",
+          "name": "Przysiad",
+          "instruction": "Wykonaj przysiad w kontrolowanym tempie.",
+          "sets": 3,
+          "reps": 10,
+          "weight": 20,
+          "weightStep": 2.5,
+          "weightMax": 80,
+          "repsStep": 1,
+          "repsMax": 15,
+          "dumbbell": false
+        }
+      ]
+    }
+  ]
+}
