@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { planForDate } from "./activity-plan-revisions.mjs";
 import {
   activitySchema,
   workoutSchema,
@@ -68,14 +69,6 @@ export const partSchema = z.discriminatedUnion("kind", [
 export function combinePart(state, part) {
   const input = partSchema.parse(part);
   if (input.start > input.end) throw new Error("Niepoprawny zakres pliku.");
-  const base = [...(state.plans ?? [])]
-    .reverse()
-    .find((p) => p.start <= input.start && p.end >= input.end);
-  const dates = (x) => x.date >= input.start && x.date <= input.end;
-  // For an independent workout or diet import, retain the current schedule including user edits.
-  const current = (state.entries ?? [])
-    .filter(dates)
-    .map(({ planId, ...entry }) => entry);
   const source = {
     schemaVersion: "1.0",
     kind: "activity-plan",
@@ -84,31 +77,47 @@ export function combinePart(state, part) {
     timezone: input.timezone,
     start: input.start,
     end: input.end,
-    activities: input.kind === "activity-schedule" ? input.activities : current,
-    workouts:
-      input.kind === "activity-workouts"
-        ? input.workouts
-        : (base?.workouts ?? []),
-    recipes:
-      input.kind === "activity-diet" ? input.recipes : (base?.recipes ?? []),
-    meals:
-      input.kind === "activity-diet"
-        ? input.meals
-        : (base?.meals ?? []).filter(dates),
-    steps:
-      input.kind === "activity-schedule"
-        ? input.steps
-        : (base?.steps ?? []).filter(dates),
-    stages:
-      input.kind === "activity-schedule"
-        ? input.stages
-        : (base?.stages ?? [])
-            .filter((s) => s.end >= input.start && s.start <= input.end)
-            .map((s) => ({
-              ...s,
-              start: s.start < input.start ? input.start : s.start,
-              end: s.end > input.end ? input.end : s.end,
-            })),
+    activities: [],
+    workouts: [],
+    recipes: [],
+    meals: [],
+    steps: [],
+    stages: [],
   };
-  return planSchema.parse(source);
+  if (input.kind === "activity-diet") {
+    return planSchema.parse({
+      ...source,
+      recipes: input.recipes,
+      meals: input.meals,
+    });
+  }
+  if (input.kind === "activity-schedule") {
+    const workouts = new Map();
+    for (const entry of input.activities) {
+      if (!entry.workoutId) continue;
+      const workout = planForDate(state, entry.date, "workouts")?.workouts.find(
+        (item) => item.id === entry.workoutId,
+      );
+      if (!workout) continue;
+      const previous = workouts.get(workout.id);
+      if (
+        previous &&
+        previous !== workout &&
+        JSON.stringify(previous) !== JSON.stringify(workout)
+      ) {
+        throw new Error(
+          `Trening ${workout.id} ma różne wersje w tym zakresie. Zaimportuj harmonogram w osobnych zakresach albo użyj pełnego pakietu.`,
+        );
+      }
+      workouts.set(workout.id, workout);
+    }
+    return planSchema.parse({
+      ...source,
+      activities: input.activities,
+      workouts: [...workouts.values()],
+      steps: input.steps,
+      stages: input.stages,
+    });
+  }
+  return planSchema.parse({ ...source, workouts: input.workouts });
 }

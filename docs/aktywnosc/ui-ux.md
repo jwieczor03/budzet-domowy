@@ -1,5 +1,7 @@
 # Aktywność — projekt UI/UX
 
+Aktualny wygląd Home i Aktywności oraz dopracowane interakcje Planu, Treningów, Diety i Postępów zapisano w [zatwierdzonym projekcie aplikacji](../plan-ui-ux.md) i [interaktywnym prototypie](../prototyp-ui.html). Gdy wygląd lub przebieg interakcji różni się między makietami, obowiązuje zatwierdzony projekt aplikacji.
+
 Kierunek zaakceptowany 12 grudnia 2026. Podstawa: UI/UX Pro Max. Główna platforma: iPhone, dodatkowo podgląd na komputerze. System kolorów i typografii: [MASTER.md](../../design-system/aktywnosc/MASTER.md). Funkcje i reguły: [wymagania.md](wymagania.md).
 
 ## Wejście i nawigacja

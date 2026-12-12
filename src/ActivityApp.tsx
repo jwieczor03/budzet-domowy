@@ -1,16 +1,33 @@
-import { useEffect, useState, useRef } from "react";
+import { createContext, useContext, useEffect, useState, useRef } from "react";
 import {
   Activity,
   CalendarDays,
   Dumbbell,
   Utensils,
   ChartNoAxesColumn,
-  Settings,
   ArrowLeft,
+  ArrowRight,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Footprints,
+  Info,
+  Moon,
+  Plus,
+  X,
 } from "lucide-react";
 import "./activity.css";
+import { ModuleShell } from "./ModuleShell";
+import {
+  displayDate,
+  displayShortDate,
+  today,
+  warsawZone,
+} from "./activity-display";
 import { planSchema } from "../server/activity-plan.mjs";
-import { partSchema, combinePart } from "../server/activity-parts.mjs";
+import { partSchema } from "../server/activity-parts.mjs";
+import { planForDate } from "../server/activity-plan-revisions.mjs";
 import { effectiveExercise, targetForDate } from "../server/activity-rules.mjs";
 import { applyActivityAction } from "../server/activity.mjs";
 import { exportAnalysis } from "../server/activity-export.mjs";
@@ -82,6 +99,7 @@ type Data = {
   entries: Entry[];
   illness: string[];
   plans: Plan[];
+  planRevisions?: Record<string, { from: string; kind: string }>;
   sessions?: Session[];
   measurements?: { date: string; weight: number | null; fat: number | null }[];
   notes?: Record<string, string>;
@@ -94,13 +112,6 @@ type Data = {
   steps?: Record<string, { count: number; receivedAt: string }>;
 };
 type Snapshot = { revision: number; state: Data };
-const today = () =>
-  new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Europe/Warsaw",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
 const sections = [
   ["today", "Dzisiaj", Activity],
   ["plan", "Plan", CalendarDays],
@@ -108,16 +119,43 @@ const sections = [
   ["diet", "Dieta", Utensils],
   ["progress", "Postępy", ChartNoAxesColumn],
 ] as const;
-function planFor(state: Data, date: string) {
-  return [...state.plans]
-    .reverse()
-    .find((p) => p.start <= date && p.end >= date);
-}
 function shiftDate(value: string, days: number) {
   const d = new Date(`${value}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
+function activityLocation() {
+  const params = new URLSearchParams(location.search);
+  const view = params.get("activityView");
+  const section =
+    view === "settings" || sections.some(([id]) => id === view)
+      ? view!
+      : "today";
+  const date = params.get("activityDate");
+  const validDate =
+    date &&
+    /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    Number.isFinite(Date.parse(date)) &&
+    new Date(date).toISOString().slice(0, 10) === date;
+  return { section, date: validDate ? date : today() };
+}
+
+function entryIcon(entry?: Entry, sick?: boolean) {
+  if (sick || !entry) return Moon;
+  if (entry.type === "walk") return Footprints;
+  if (entry.type === "stretch") return Activity;
+  return Dumbbell;
+}
+
+function dayStatus(state: Data, date: string, entry?: Entry) {
+  if (state.illness.includes(date)) return "Choroba";
+  const session = state.sessions?.find((item) => item.activityId === entry?.id);
+  if (session?.status === "completed") return "Ukończono";
+  if (session) return "Rozpoczęto";
+  if (entry) return "Zaplanowano";
+  return planForDate(state, date, "schedule") ? "Odpoczynek" : "Brak planu";
+}
+
 function monthsAgo(n: number) {
   const d = new Date(`${today()}T12:00:00Z`);
   const day = d.getUTCDate();
@@ -165,6 +203,8 @@ function number(value: FormDataEntryValue | null) {
     .replace(",", ".");
   return text === "" ? null : Number(text);
 }
+const ActivityModalFeedback = createContext({ error: "", busy: false });
+
 function Modal({
   title,
   children,
@@ -175,6 +215,7 @@ function Modal({
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const { busy, error } = useContext(ActivityModalFeedback);
   useEffect(() => {
     const dialog = ref.current;
     dialog?.showModal();
@@ -183,7 +224,7 @@ function Modal({
   return (
     <dialog
       ref={ref}
-      className="act-modal"
+      className="module-dialog act-modal"
       aria-label={title}
       onCancel={(e) => {
         e.preventDefault();
@@ -192,12 +233,101 @@ function Modal({
     >
       <header>
         <h2>{title}</h2>
-        <button onClick={onClose}>Zamknij</button>
+        <button
+          type="button"
+          className="module-quiet"
+          aria-label="Zamknij"
+          onClick={onClose}
+        >
+          <X size={20} aria-hidden="true" />
+        </button>
       </header>
-      {children}
+      {error && (
+        <p className="act-error" role="alert">
+          {error}
+        </p>
+      )}
+      <fieldset className="act-modal-body" disabled={busy}>
+        {children}
+      </fieldset>
     </dialog>
   );
 }
+function SwapForm({
+  selected,
+  entry,
+  entries,
+  onSave,
+}: {
+  selected: string;
+  entry?: Entry;
+  entries: Entry[];
+  onSave: (action: Record<string, unknown>) => Promise<void>;
+}) {
+  const [date, setDate] = useState("");
+  const other = entries.find((item) => item.date === date);
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        const fields = new FormData(event.currentTarget);
+        void onSave({
+          type: "swap",
+          first: selected,
+          second: date,
+          ...(entry ? { firstTime: fields.get("firstTime") } : {}),
+          ...(other ? { secondTime: fields.get("secondTime") } : {}),
+        });
+      }}
+    >
+      <label>
+        Drugi dzień
+        <input
+          type="date"
+          value={date}
+          onChange={(event) => setDate(event.target.value)}
+          required
+        />
+      </label>
+      {date && (
+        <div className="act-fields" key={date}>
+          {entry && (
+            <label>
+              {entry.title} · nowa godzina
+              <input
+                type="time"
+                name="firstTime"
+                defaultValue={entry.time}
+                required
+              />
+            </label>
+          )}
+          {other && (
+            <label>
+              {other.title} · nowa godzina
+              <input
+                type="time"
+                name="secondTime"
+                defaultValue={other.time}
+                required
+              />
+            </label>
+          )}
+        </div>
+      )}
+      <p className="act-minor">
+        Zmiany w Kalendarzu Apple mogą pojawić się z opóźnieniem.
+      </p>
+      <button
+        className="act-primary"
+        disabled={!date || date === selected || (!entry && !other)}
+      >
+        Zatwierdź zamianę
+      </button>
+    </form>
+  );
+}
+
 function youtubeId(link: string) {
   try {
     const u = new URL(link);
@@ -236,16 +366,15 @@ function MeasureChart({
         <p>Brak pomiarów w tym zakresie.</p>
       </section>
     );
-  const vals = points.map((p) => p[metric] as number),
-    min = Math.min(...vals),
-    max = Math.max(...vals);
-  const times = points.map((p) => Date.parse(`${p.date}T00:00:00Z`));
-  const coords = vals
-    .map(
-      (v, i) =>
-        `${points.length === 1 ? 150 : 20 + (260 * (times[i] - times[0])) / (times.at(-1)! - times[0])},${90 - ((v - min) / (max - min || 1)) * 70}`,
-    )
-    .join(" ");
+  const vals = points.map((point) => point[metric] as number);
+  const low = Math.floor(Math.min(...vals)) - 1;
+  const high = Math.ceil(Math.max(...vals)) + 1;
+  const times = points.map((point) => Date.parse(point.date));
+  const span = times.at(-1)! - times[0];
+  const coords = vals.map((value, index) => [
+    span ? 50 + (244 * (times[index] - times[0])) / span : 172,
+    112 - (94 * (value - low)) / (high - low),
+  ]);
   const last = vals.at(-1)!;
   const lastIndex = all.findIndex((m) => m.date === points.at(-1)?.date);
   const firstValue = all[0][metric] as number;
@@ -254,70 +383,122 @@ function MeasureChart({
   return (
     <section className="act-card">
       <h2>{label}</h2>
-      <p>
-        {last} {metric === "fat" ? "%" : unit} · zmiana od pierwszego{" "}
-        {(last - firstValue).toFixed(1)} {unit}
+      <p className="act-metric">
+        {last.toLocaleString("pl-PL")} {metric === "fat" ? "%" : unit}
+      </p>
+      <p className="act-minor">
+        Od pierwszego pomiaru:{" "}
+        {(last - firstValue).toLocaleString("pl-PL", {
+          maximumFractionDigits: 1,
+        })}{" "}
+        {unit}
         {previousValue !== null
           ? ` · od poprzedniego ${(last - previousValue).toFixed(1)} ${unit}`
           : ""}
       </p>
       <svg
-        viewBox="0 0 300 110"
+        viewBox="0 0 310 142"
         role="img"
         aria-label={`${label}, ${points.length} pomiarów`}
       >
+        {[high, (high + low) / 2, low].map((value, index) => {
+          const y = 18 + index * 47;
+          return (
+            <g key={value}>
+              <line x1="46" y1={y} x2="300" y2={y} className="act-chart-line" />
+              <text x="0" y={y + 4}>
+                {value.toLocaleString("pl-PL")}
+              </text>
+            </g>
+          );
+        })}
         <polyline
           fill="none"
-          stroke="#fb923c"
-          strokeWidth="3"
-          points={coords}
+          stroke="currentColor"
+          strokeWidth="2.5"
+          points={coords.map((point) => point.join(",")).join(" ")}
         />
-        {coords.split(" ").map((point, i) => {
-          const [cx, cy] = point.split(",");
-          return <circle key={i} cx={cx} cy={cy} r="4" fill="#fb923c" />;
-        })}
+        {coords.map(([x, y], index) => (
+          <circle
+            key={points[index].date}
+            cx={x}
+            cy={y}
+            r="3.5"
+            fill="currentColor"
+          />
+        ))}
+        <text x="50" y="135">
+          {displayShortDate(points[0].date)}
+        </text>
+        {points.length > 1 && (
+          <text x="294" y="135" textAnchor="end">
+            {displayShortDate(points.at(-1)!.date)}
+          </text>
+        )}
       </svg>
-      <p>
-        {points[0].date} — {points.at(-1)?.date}
-      </p>
     </section>
   );
 }
 export default function ActivityApp() {
-  const [snapshot, setSnapshot] = useState<Snapshot>();
-  const [section, setSection] = useState(() => {
-    const value = new URLSearchParams(location.search).get("activityView");
-    return [...sections.map((s) => s[0]), "settings"].includes(value as never)
-      ? value!
-      : "today";
-  });
+  const [snapshot, renderSnapshot] = useState<Snapshot>();
+  const latestSnapshot = useRef<Snapshot>(undefined);
+  function setSnapshot(value: Snapshot) {
+    latestSnapshot.current = value;
+    renderSnapshot(value);
+  }
+  const saveQueue = useRef(Promise.resolve<unknown>(undefined));
+  const writing = useRef(false);
+  const syncingRef = useRef(false);
+  const [section, setSection] = useState(() => activityLocation().section);
+  const [selected, setSelected] = useState(() => activityLocation().date);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const focusHeading = useRef(false);
   function navigateSection(value: string) {
-    setSection(value);
+    if (value === section) return;
+    focusHeading.current = true;
     const url = new URL(location.href);
     url.searchParams.set("activityView", value);
+    if (["plan", "training"].includes(value) && selected !== today())
+      url.searchParams.set("activityDate", selected);
+    else url.searchParams.delete("activityDate");
+    if (value === "today") setSelected(today());
     history.pushState(null, "", url);
-    window.scrollTo(0, 0);
+    setStatus("");
+    setSection(value);
+  }
+  function selectDate(date: string) {
+    const url = new URL(location.href);
+    if (date === today()) url.searchParams.delete("activityDate");
+    else url.searchParams.set("activityDate", date);
+    history.replaceState(null, "", url);
+    setSelected(date);
   }
   useEffect(() => {
+    if (!focusHeading.current) return;
+    focusHeading.current = false;
+    headingRef.current?.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }, [section]);
+  useEffect(() => {
     const handle = () => {
-      const value = new URLSearchParams(location.search).get("activityView");
-      setSection(
-        [...sections.map((s) => s[0]), "settings"].includes(value as never)
-          ? value!
-          : "today",
-      );
+      const current = activityLocation();
+      setSection(current.section);
+      setSelected(current.date);
+      setStatus("");
     };
     window.addEventListener("popstate", handle);
     return () => window.removeEventListener("popstate", handle);
   }, []);
-  const [selected, setSelected] = useState(today());
-  const [swapDate, setSwapDate] = useState("");
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [modal, setModal] = useState<React.ReactNode>(null);
   const [preview, setPreview] = useState<unknown>();
   const [previewPlan, setPreviewPlan] = useState<Plan>();
+  const [previewUnchanged, setPreviewUnchanged] = useState(false);
+  const previewKind = (preview as { kind?: string } | undefined)?.kind;
+  const previewFrom =
+    previewPlan && (previewPlan.start > today() ? previewPlan.start : today());
   const [mealDate, setMealDate] = useState(today());
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>(() => {
     try {
@@ -336,6 +517,7 @@ export default function ActivityApp() {
   const [onlineTick, setOnlineTick] = useState(0);
   const [range, setRange] = useState("all");
   const [exportPreset, setExportPreset] = useState("1");
+  const [includePreviousResults, setIncludePreviousResults] = useState(false);
   async function refresh() {
     const r = await fetch("/api/activity/state");
     const data = await r.json();
@@ -356,12 +538,14 @@ export default function ActivityApp() {
     if (
       !snapshot ||
       !pendingCount ||
-      syncing ||
+      syncingRef.current ||
+      writing.current ||
       syncBlocked ||
       !navigator.onLine
     )
       return;
     async function sync() {
+      syncingRef.current = true;
       setSyncing(true);
       try {
         const queue = JSON.parse(
@@ -398,11 +582,12 @@ export default function ActivityApp() {
           `Oczekuje na synchronizację: ${(e as Error).message}. Dane lokalne zachowano.`,
         );
       } finally {
+        syncingRef.current = false;
         setSyncing(false);
       }
     }
     void sync();
-  }, [pendingCount, onlineTick, syncBlocked]);
+  }, [pendingCount, onlineTick, syncBlocked, busy]);
   useEffect(() => {
     const onOnline = () => setOnlineTick((n) => n + 1);
     window.addEventListener("online", onOnline);
@@ -412,12 +597,37 @@ export default function ActivityApp() {
       window.clearInterval(timer);
     };
   }, []);
-  async function save(action: Record<string, unknown>) {
-    if (!snapshot || busy) return false;
-    if (syncing) {
-      setError("Trwa synchronizacja. Poczekaj na jej zakończenie.");
+  function save(action: Record<string, unknown>) {
+    // Blur events from successive rows must use the revision of the last write.
+    const queued = saveQueue.current.then(() => write(action));
+    saveQueue.current = queued.catch(() => {});
+    return queued;
+  }
+  async function write(action: Record<string, unknown>) {
+    const snapshot = latestSnapshot.current;
+    if (!snapshot) return false;
+    if (action.type === "exerciseResult") {
+      const current = snapshot.state.sessions
+        ?.find((item) => item.activityId === action.activityId)
+        ?.results.find((item) => item.exerciseId === action.exerciseId);
+      if (
+        current &&
+        current.sets === action.sets &&
+        current.reps === action.reps &&
+        current.weight === action.weight &&
+        current.rating === action.rating
+      )
+        return true;
+    }
+    if (syncingRef.current) {
+      setError(
+        action.type === "exerciseResult"
+          ? "Trwa synchronizacja. Szkic wyniku pozostał na urządzeniu."
+          : "Trwa synchronizacja. Spróbuj ponownie po jej zakończeniu.",
+      );
       return false;
     }
+    writing.current = true;
     setBusy(true);
     setError("");
     setStatus("");
@@ -426,10 +636,9 @@ export default function ActivityApp() {
       operationId: crypto.randomUUID(),
       action,
     };
-    const queue = JSON.parse(
-      localStorage.getItem("activity-pending-v1") ?? "[]",
-    );
+    let queue: (typeof body)[] = [];
     try {
+      queue = JSON.parse(localStorage.getItem("activity-pending-v1") ?? "[]");
       if (queue.length || !navigator.onLine)
         throw new TypeError("Brak połączenia");
       const r = await fetch("/api/activity/actions", {
@@ -467,21 +676,53 @@ export default function ActivityApp() {
       setError((e as Error).message);
       return false;
     } finally {
+      writing.current = false;
       setBusy(false);
     }
   }
   const state = snapshot?.state;
+  const previewChanges =
+    state &&
+    previewPlan &&
+    (previewKind === "activity-plan" || previewKind === "activity-schedule")
+      ? summarizeChanges(state, previewPlan)
+      : undefined;
   const entry = state?.entries.find((e) => e.date === selected);
-  const plan = state && planFor(state, selected);
+  const plan = state && planForDate(state, selected, "schedule");
   const session = state?.sessions?.find((s) => s.activityId === entry?.id);
   const workout =
     session?.plan ??
     (entry?.planId
       ? state?.plans.find((p) => p.id === entry.planId)
-      : plan
+      : state && planForDate(state, selected, "workouts")
     )?.workouts.find((w) => w.id === entry?.workoutId);
   const sick = state?.illness.includes(selected);
-  const currentPlan = state && planFor(state, mealDate);
+  const selectedMonday = shiftDate(
+    selected,
+    -((new Date(`${selected}T00:00:00Z`).getUTCDay() + 6) % 7),
+  );
+  const planWeek = Array.from({ length: 7 }, (_, index) =>
+    shiftDate(selectedMonday, index),
+  );
+  const stepCount = state?.steps?.[selected];
+  const stepGoal = plan?.steps.find((item) => item.date === selected)?.goal;
+  const TodayIcon = entryIcon(entry, sick);
+  const dayTitle = sick
+    ? "Dzień choroby"
+    : (entry?.title ?? (plan ? "Dzień odpoczynku" : "Brak planu"));
+  const navigation = sections.map(([id, label, Icon]) => (
+    <button
+      className="module-nav-link"
+      type="button"
+      key={id}
+      aria-current={section === id ? "page" : undefined}
+      onClick={() => navigateSection(id)}
+    >
+      <Icon size={20} aria-hidden="true" />
+      <span>{label}</span>
+    </button>
+  ));
+  const currentPlan = state && planForDate(state, mealDate, "diet");
   const dayObj = new Date(`${mealDate}T00:00:00Z`);
   dayObj.setUTCDate(dayObj.getUTCDate() - dayObj.getUTCDay());
   const weekStart = dayObj.toISOString().slice(0, 10);
@@ -495,7 +736,7 @@ export default function ActivityApp() {
     const day = new Date(dayObj);
     day.setUTCDate(day.getUTCDate() + i);
     const date = day.toISOString().slice(0, 10);
-    const p = planFor(state ?? { entries: [], illness: [], plans: [] }, date);
+    const p = state && planForDate(state, date, "diet");
     for (const meal of p?.meals.filter((m) => m.date === date) ?? []) {
       const recipe = p?.recipes.find((r) => r.id === meal.recipeId);
       for (const ingredient of recipe?.ingredients ?? []) {
@@ -516,6 +757,51 @@ export default function ActivityApp() {
         else shopping.set(key, { ...ingredient });
       }
     }
+  }
+  function openMeasurement() {
+    setModal(
+      <Modal title="Dodaj pomiar" onClose={() => setModal(null)}>
+        <form
+          onSubmit={async (event) => {
+            event.preventDefault();
+            const fields = new FormData(event.currentTarget);
+            if (
+              await save({
+                type: "measurement",
+                date: fields.get("date"),
+                weight: number(fields.get("weight")),
+                fat: number(fields.get("fat")),
+              })
+            )
+              setModal(null);
+          }}
+        >
+          <label>
+            Data
+            <input type="date" name="date" defaultValue={today()} required />
+          </label>
+          <div className="act-fields">
+            <label>
+              Masa ciała (kg)
+              <input
+                name="weight"
+                inputMode="decimal"
+                pattern="[0-9]+([.,][0-9]+)?"
+              />
+            </label>
+            <label>
+              Tkanka tłuszczowa (%)
+              <input
+                name="fat"
+                inputMode="decimal"
+                pattern="[0-9]+([.,][0-9]+)?"
+              />
+            </label>
+          </div>
+          <button className="act-primary">Zapisz pomiar</button>
+        </form>
+      </Modal>,
+    );
   }
   const videoModal = (link: string) => {
     const id = youtubeId(link);
@@ -539,16 +825,37 @@ export default function ActivityApp() {
   const recipeModal = (recipe: Recipe) =>
     setModal(
       <Modal title={recipe.name} onClose={() => setModal(null)}>
-        <h3>Składniki</h3>
-        <ul>
-          {recipe.ingredients.map((i, n) => (
-            <li key={n}>
-              {i.name} · {i.amount} {i.unit}
-            </li>
-          ))}
-        </ul>
-        <h3>Przygotowanie</h3>
-        <p>{recipe.instructions}</p>
+        <h3>Potrzebne produkty</h3>
+        <table className="act-data-table">
+          <thead>
+            <tr>
+              <th scope="col">Produkt</th>
+              <th scope="col">Ilość</th>
+            </tr>
+          </thead>
+          <tbody>
+            {recipe.ingredients.map((item, index) => (
+              <tr key={index}>
+                <th scope="row">{item.name}</th>
+                <td>
+                  {item.amount} {item.unit}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <div className="act-recipe-steps">
+          <h3>Przygotowanie</h3>
+          <ol>
+            {recipe.instructions
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .filter(Boolean)
+              .map((line, index) => (
+                <li key={index}>{line.replace(/^\d+[.)]\s+/, "")}</li>
+              ))}
+          </ol>
+        </div>
       </Modal>,
     );
   function exerciseForm(ex: Exercise) {
@@ -560,6 +867,8 @@ export default function ActivityApp() {
       draft = {};
     }
     const prior = session?.results.find((r) => r.exerciseId === ex.id);
+    const hasNewerTarget =
+      (state?.exerciseTargets?.[ex.id]?.afterDate ?? "") > selected;
     const target = session?.plan
       ? ex
       : effectiveExercise(
@@ -573,150 +882,225 @@ export default function ActivityApp() {
       .sort((a, b) => b.date.localeCompare(a.date))
       .flatMap((s) => s.results)
       .find((r) => r.exerciseId === ex.id);
+    const gym = entry?.type === "gym";
+    async function saveResult(form: HTMLFormElement) {
+      if (!form.checkValidity()) return;
+      const fields = new FormData(form);
+      const values = {
+        sets: number(fields.get("sets")),
+        reps: number(fields.get("reps")),
+        weight: number(fields.get("weight")),
+        ...(gym ? { rating: number(fields.get("rating")) } : {}),
+      };
+      if (
+        prior &&
+        values.sets === prior.sets &&
+        values.reps === prior.reps &&
+        values.weight === prior.weight &&
+        values.rating === prior.rating
+      )
+        return;
+      const submitted = JSON.stringify(Object.fromEntries(fields));
+      if (
+        await save({
+          type: "exerciseResult",
+          activityId: entry!.id,
+          exerciseId: ex.id,
+          ...values,
+        })
+      ) {
+        if (localStorage.getItem(draftKey) === submitted)
+          localStorage.removeItem(draftKey);
+      }
+    }
     return (
       <form
-        className="act-card"
+        className="act-exercise"
         key={`${entry?.id}-${ex.id}`}
-        onChange={(e) => {
+        onChange={(event) => {
           try {
             localStorage.setItem(
               draftKey,
-              JSON.stringify(Object.fromEntries(new FormData(e.currentTarget))),
+              JSON.stringify(
+                Object.fromEntries(new FormData(event.currentTarget)),
+              ),
             );
           } catch {
             setError("Nie udało się zapisać szkicu na urządzeniu.");
           }
         }}
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const f = new FormData(e.currentTarget);
+        onBlur={(event) => {
           if (
-            await save({
-              type: "exerciseResult",
-              activityId: entry!.id,
-              exerciseId: ex.id,
-              sets: number(f.get("sets")),
-              reps: number(f.get("reps")),
-              weight: number(f.get("weight")),
-              ...(entry?.type === "gym"
-                ? { rating: number(f.get("rating")) }
-                : {}),
-            })
+            event.target instanceof HTMLInputElement ||
+            event.target instanceof HTMLSelectElement
           )
-            localStorage.removeItem(draftKey);
+            if (localStorage.getItem(draftKey))
+              void saveResult(event.currentTarget);
+        }}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void saveResult(event.currentTarget);
         }}
       >
-        <h3>{ex.name}</h3>
-        {ex.image && (
-          <img
-            className="act-exercise-image"
-            src={ex.image}
-            alt={`Ilustracja: ${ex.name}`}
-            loading="lazy"
-            referrerPolicy="no-referrer"
-          />
-        )}
-        <p>{ex.instruction}</p>
-        <p>
-          Cel: {target.sets} × {target.reps}
-          {target.weight !== null ? ` × ${target.weight} kg` : ""}
-        </p>
-        {last && (
+        <div className="act-exercise-main">
+          <div className="act-exercise-name">
+            <h3>{ex.name}</h3>
+            {(ex.video || ex.image || ex.instruction) && (
+              <button
+                type="button"
+                className="module-quiet"
+                aria-label={`Pokaż technikę: ${ex.name}`}
+                aria-haspopup="dialog"
+                onClick={() => {
+                  const link = ex.video;
+                  const id = link && youtubeId(link);
+                  setModal(
+                    <Modal title={ex.name} onClose={() => setModal(null)}>
+                      {id && (
+                        <iframe
+                          title="Film instruktażowy YouTube"
+                          src={`https://www.youtube-nocookie.com/embed/${id}`}
+                          allowFullScreen
+                        />
+                      )}
+                      {ex.image && (
+                        <img
+                          className="act-exercise-image"
+                          src={ex.image}
+                          alt={`Ilustracja: ${ex.name}`}
+                          referrerPolicy="no-referrer"
+                        />
+                      )}
+                      {ex.instruction && <p>{ex.instruction}</p>}
+                      {link && (
+                        <a href={link} target="_blank" rel="noreferrer">
+                          Otwórz w YouTube
+                        </a>
+                      )}
+                    </Modal>,
+                  );
+                }}
+              >
+                <Info size={18} aria-hidden="true" />
+              </button>
+            )}
+          </div>
           <p>
-            Poprzedni wynik: {last.sets} × {last.reps}
-            {last.weight !== null ? ` × ${last.weight} kg` : ""}
+            Cel: {target.sets} × {target.reps}
+            {target.weight !== null
+              ? ` · ${target.weight} kg${ex.dumbbell ? " jednej sztuki" : ""}`
+              : ""}
           </p>
-        )}
-        {prior && (
-          <p>
-            Ten trening: {prior.sets} × {prior.reps}
-            {prior.weight !== null ? ` × ${prior.weight} kg` : ""}
-          </p>
-        )}
-        {ex.video && (
-          <p>
-            <button type="button" onClick={() => videoModal(ex.video!)}>
-              Obejrzyj instrukcję
-            </button>
-          </p>
-        )}
-        <div className="act-fields">
+          {last && (
+            <p>
+              Poprzednio: {last.sets} × {last.reps}
+              {last.weight !== null ? ` · ${last.weight} kg` : ""}
+            </p>
+          )}
+        </div>
+        <div className="act-exercise-fields">
           <label>
             Serie
             <input
               name="sets"
+              aria-label={`Serie: ${ex.name}`}
               inputMode="numeric"
+              pattern="[1-9][0-9]{0,2}"
               required
-              defaultValue={draft.sets ?? prior?.sets ?? ex.sets}
+              placeholder="–"
+              defaultValue={draft.sets ?? prior?.sets ?? ""}
             />
           </label>
           <label>
-            Powtórzenia
+            <span className="act-label-full">Powtórzenia</span>
+            <span className="act-label-compact" aria-hidden="true">
+              Powt.
+            </span>
             <input
               name="reps"
+              aria-label={`Powtórzenia: ${ex.name}`}
               inputMode="numeric"
+              pattern="[1-9][0-9]{0,3}"
               required
-              defaultValue={draft.reps ?? prior?.reps ?? target.reps}
+              placeholder="–"
+              defaultValue={draft.reps ?? prior?.reps ?? ""}
             />
           </label>
           {ex.weight !== null && (
             <label>
-              Ciężar · kg{ex.dumbbell ? " jednej sztuki" : ""}
+              <span className="act-label-full">Ciężar (kg)</span>
+              <span className="act-label-compact" aria-hidden="true">
+                Ciężar
+              </span>
               <input
                 name="weight"
+                aria-label={`Ciężar w kg: ${ex.name}`}
                 inputMode="decimal"
+                pattern="[0-9]+([.,][0-9]+)?"
                 required
-                defaultValue={
-                  draft.weight ?? prior?.weight ?? target.weight ?? ""
-                }
+                placeholder="–"
+                defaultValue={draft.weight ?? prior?.weight ?? ""}
               />
             </label>
           )}
+          {gym && (
+            <label>
+              Trudność
+              <select
+                name="rating"
+                aria-label={`Trudność: ${ex.name}`}
+                required
+                defaultValue={draft.rating ?? prior?.rating ?? ""}
+              >
+                <option value="">–</option>
+                {[
+                  "Nie dałem rady",
+                  "Ciężko",
+                  "W sam raz",
+                  "Łatwo",
+                  "Bardzo łatwo",
+                ].map((item, index) => (
+                  <option value={index + 1} key={item}>
+                    {index + 1} – {item}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
         </div>
-        {entry?.type === "gym" && (
-          <fieldset className="act-rating">
-            <legend>Ocena trudności</legend>
-            <div>
-              {[
-                "Nie dałem rady",
-                "Ciężko",
-                "W sam raz",
-                "Łatwo",
-                "Bardzo łatwo",
-              ].map((x, i) => (
-                <label key={x}>
-                  <input
-                    type="radio"
-                    name="rating"
-                    value={i + 1}
-                    required
-                    defaultChecked={
-                      draft.rating
-                        ? Number(draft.rating) === i + 1
-                        : prior?.rating === i + 1
-                    }
-                  />
-                  <span>
-                    <strong>{i + 1}</strong>
-                    <small>{x}</small>
-                  </span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
+        {prior && (
+          <small className="act-exercise-saved">
+            Zapisano: {prior.sets} × {prior.reps}
+            {prior.weight !== null ? ` · ${prior.weight} kg` : ""}
+            {prior.rating ? ` · ${prior.rating}/5` : ""}
+          </small>
         )}
-        <p>Wpisy robocze zapisują się na tym urządzeniu.</p>
-        <button disabled={busy}>Zapisz wynik</button>
         {prior?.suggestion && (
-          <div>
-            <p>
-              {prior.suggestion.reason} Cel: {prior.suggestion.value}{" "}
-              {prior.suggestion.kind === "weight" ? "kg" : "powtórzeń"}
-            </p>
+          <div className="act-suggestion">
+            {prior.suggestion.kind !== "limit" && (
+              <>
+                <small>Propozycja na kolejny trening</small>
+                <strong>
+                  {prior.suggestion.kind === "weight"
+                    ? `Ciężar ${target.weight ?? 0} → ${prior.suggestion.value} kg`
+                    : `Powtórzenia ${target.reps} → ${prior.suggestion.value}`}
+                </strong>
+              </>
+            )}
+            <p>{prior.suggestion.reason}</p>
+            {prior.decision && (
+              <p>
+                {prior.decision === "applied"
+                  ? "Ustawiono cel na kolejny trening."
+                  : "Pozostawiono dotychczasowy cel."}
+              </p>
+            )}
             {!prior.decision && prior.suggestion.kind !== "limit" && (
               <div>
+                {hasNewerTarget && <p>Nowszy cel został już zatwierdzony.</p>}
                 <button
                   type="button"
+                  disabled={hasNewerTarget || busy}
                   onClick={() =>
                     save({
                       type: "suggestionDecision",
@@ -749,205 +1133,235 @@ export default function ActivityApp() {
     );
   }
   return (
-    <div className="act-root">
-      <aside className="act-sidebar">
-        <strong>AKTYWNOŚĆ</strong>
-        {sections.map(([id, label, Icon]) => (
-          <button
-            key={id}
-            aria-current={section === id ? "page" : undefined}
-            onClick={() => navigateSection(id)}
-          >
-            <Icon aria-hidden="true" />
-            {label}
-          </button>
-        ))}
-        <button onClick={() => navigateSection("settings")}>
-          <Settings /> Ustawienia
-        </button>
-        <a href="/">
-          <ArrowLeft /> Wybór modułu
-        </a>
-      </aside>
-      <main className="act-main">
-        <header className="act-header">
-          <div>
-            <small>TWÓJ PLAN, TWOJE TEMPO</small>
-            <h1>
-              {sections.find((s) => s[0] === section)?.[1] ?? "Ustawienia"}
-            </h1>
-          </div>
-          <button
-            aria-label="Ustawienia"
-            onClick={() => navigateSection("settings")}
-          >
-            <Settings />
-          </button>
-        </header>
-        {status && <p role="status">{status}</p>}
-        {error && (
-          <p className="act-error" role="alert">
-            {error}
-          </p>
-        )}
-        {pendingCount > 0 && (
-          <section className="act-card">
-            <p>
-              {syncing
-                ? "Synchronizacja…"
-                : `Oczekuje na synchronizację: ${pendingCount} zapisów.`}
+    <ModuleShell
+      module="activity"
+      navigation={navigation}
+      onSettings={() => navigateSection("settings")}
+      settingsCurrent={section === "settings"}
+    >
+      <header className="act-heading">
+        <div>
+          {(section === "training" || section === "settings") && (
+            <button
+              type="button"
+              className="module-quiet act-back"
+              onClick={() =>
+                navigateSection(section === "training" ? "plan" : "today")
+              }
+            >
+              <ArrowLeft size={17} aria-hidden="true" />{" "}
+              {section === "training" ? "Plan" : "Dzisiaj"}
+            </button>
+          )}
+          <p className="act-eyebrow">Aktywność</p>
+          <h1 tabIndex={-1} ref={headingRef}>
+            {sections.find(([id]) => id === section)?.[1] ?? "Ustawienia"}
+          </h1>
+          {["today", "training", "diet"].includes(section) && (
+            <p className="act-date-text">
+              {displayDate(section === "diet" ? mealDate : selected)}
+              {section === "training" && entry ? ` · ${entry.title}` : ""}
             </p>
-            {syncBlocked && (
-              <button
-                onClick={async () => {
-                  try {
-                    const response = await fetch("/api/activity/state");
-                    const server: Snapshot = await response.json();
-                    if (!response.ok)
-                      throw Error("Nie udało się odczytać danych serwera.");
-                    const queue: {
-                      revision: number;
-                      operationId: string;
-                      action: Record<string, unknown>;
-                    }[] = JSON.parse(
-                      localStorage.getItem("activity-pending-v1") ?? "[]",
-                    );
-                    const description = queue
-                      .map((q) => {
-                        const current = server.state.sessions
-                          ?.find((s) => s.activityId === q.action.activityId)
-                          ?.results.find(
-                            (r) => r.exerciseId === q.action.exerciseId,
-                          );
-                        return `${q.action.exerciseId}: lokalnie ${q.action.sets} × ${q.action.reps}, ${q.action.weight ?? "bez ciężaru"}; serwer ${current ? `${current.sets} × ${current.reps}, ${current.weight ?? "bez ciężaru"}` : "brak wyniku"}`;
-                      })
-                      .join("\n");
-                    if (
-                      !window.confirm(
-                        `Dane na serwerze zmieniły się. Lokalne wyniki poniżej mogą zastąpić wynik tego samego ćwiczenia. Zastosować je do aktualnej wersji?\n${description}`,
-                      )
-                    )
-                      return;
-                    let candidate = server;
-                    const rebased = queue.map((q) => {
-                      const operation = {
-                        revision: candidate.revision,
-                        operationId: crypto.randomUUID(),
-                        action: q.action,
-                      };
-                      candidate = {
-                        revision: candidate.revision + 1,
-                        state: applyActivityAction(
-                          candidate.state,
-                          q.action,
-                          today(),
-                        ),
-                      };
-                      return operation;
-                    });
-                    localStorage.setItem(
-                      "activity-pending-v1",
-                      JSON.stringify(rebased),
-                    );
-                    localStorage.setItem(
-                      "activity-snapshot-v1",
-                      JSON.stringify(candidate),
-                    );
-                    setSnapshot(candidate);
-                    setPendingCount(rebased.length);
-                    setSyncBlocked(false);
-                    setOnlineTick((n) => n + 1);
-                  } catch (e) {
-                    setError((e as Error).message);
-                  }
-                }}
-              >
-                Porównaj i rozwiąż konflikt
-              </button>
-            )}
-          </section>
+          )}
+        </div>
+        {section === "training" && entry && !sick && (
+          <span className="act-chip">
+            {entry.time} · {entry.duration} min ·{" "}
+            {state && dayStatus(state, selected, entry)}
+          </span>
         )}
-        {!state ? (
-          <p>Ładowanie danych…</p>
+        {state && section === "progress" && (
+          <button
+            type="button"
+            className="act-primary"
+            onClick={() => openMeasurement()}
+          >
+            <Plus size={18} aria-hidden="true" /> Dodaj pomiar
+          </button>
+        )}
+      </header>
+      {status && (
+        <p className="act-notice" role="status">
+          {status}
+        </p>
+      )}
+      {error && (
+        <p className="act-error" role="alert">
+          {error}
+        </p>
+      )}
+      {pendingCount > 0 && (
+        <section className="act-card">
+          <p>
+            {syncing
+              ? "Synchronizacja…"
+              : `Oczekuje na synchronizację: ${pendingCount} zapisów.`}
+          </p>
+          {syncBlocked && (
+            <button
+              onClick={async () => {
+                try {
+                  const response = await fetch("/api/activity/state");
+                  const server: Snapshot = await response.json();
+                  if (!response.ok)
+                    throw Error("Nie udało się odczytać danych serwera.");
+                  const queue: {
+                    revision: number;
+                    operationId: string;
+                    action: Record<string, unknown>;
+                  }[] = JSON.parse(
+                    localStorage.getItem("activity-pending-v1") ?? "[]",
+                  );
+                  const description = queue
+                    .map((q) => {
+                      const current = server.state.sessions
+                        ?.find((s) => s.activityId === q.action.activityId)
+                        ?.results.find(
+                          (r) => r.exerciseId === q.action.exerciseId,
+                        );
+                      return `${q.action.exerciseId}: lokalnie ${q.action.sets} × ${q.action.reps}, ${q.action.weight ?? "bez ciężaru"}; serwer ${current ? `${current.sets} × ${current.reps}, ${current.weight ?? "bez ciężaru"}` : "brak wyniku"}`;
+                    })
+                    .join("\n");
+                  if (
+                    !window.confirm(
+                      `Dane na serwerze zmieniły się. Lokalne wyniki poniżej mogą zastąpić wynik tego samego ćwiczenia. Zastosować je do aktualnej wersji?\n${description}`,
+                    )
+                  )
+                    return;
+                  let candidate = server;
+                  const rebased = queue.map((q) => {
+                    const operation = {
+                      revision: candidate.revision,
+                      operationId: crypto.randomUUID(),
+                      action: q.action,
+                    };
+                    candidate = {
+                      revision: candidate.revision + 1,
+                      state: applyActivityAction(
+                        candidate.state,
+                        q.action,
+                        today(),
+                      ),
+                    };
+                    return operation;
+                  });
+                  localStorage.setItem(
+                    "activity-pending-v1",
+                    JSON.stringify(rebased),
+                  );
+                  localStorage.setItem(
+                    "activity-snapshot-v1",
+                    JSON.stringify(candidate),
+                  );
+                  setSnapshot(candidate);
+                  setPendingCount(rebased.length);
+                  setSyncBlocked(false);
+                  setOnlineTick((n) => n + 1);
+                } catch (e) {
+                  setError((e as Error).message);
+                }
+              }}
+            >
+              Porównaj i rozwiąż konflikt
+            </button>
+          )}
+        </section>
+      )}
+      {!state ? (
+        error ? (
+          <button
+            type="button"
+            onClick={() => {
+              setError("");
+              refresh().catch((e) => setError(e.message));
+            }}
+          >
+            Ponów odczyt
+          </button>
         ) : (
-          <>
-            {(section === "today" ||
-              section === "plan" ||
-              section === "training") && (
-              <label>
-                Wybrany dzień
-                <input
-                  type="date"
-                  value={selected}
-                  onChange={(e) => {
-                    if (e.target.value) setSelected(e.target.value);
-                  }}
-                />
-              </label>
-            )}
-            {section === "today" && (
-              <>
+          <p role="status">Ładowanie danych…</p>
+        )
+      ) : (
+        <>
+          {section === "today" && (
+            <div className="act-split">
+              <section className="act-card act-feature">
+                <span className="module-icon">
+                  <TodayIcon size={23} aria-hidden="true" />
+                </span>
+                <span className="act-chip">
+                  {entry && !sick
+                    ? `${entry.time} · ${entry.duration} min`
+                    : dayStatus(state, selected, entry)}
+                </span>
+                <h2>{dayTitle}</h2>
                 <p>
-                  {plan?.stages.find(
-                    (s) => s.start <= selected && s.end >= selected,
-                  )?.name ?? "Brak etapu planu"}
+                  {entry && !sick
+                    ? dayStatus(state, selected, entry)
+                    : plan?.stages.find(
+                        (stage) =>
+                          stage.start <= selected && stage.end >= selected,
+                      )?.name}
                 </p>
-                <section className="act-card act-highlight">
-                  <small>AKTYWNOŚĆ DNIA</small>
-                  <h2>
-                    {sick
-                      ? "Dzień choroby"
-                      : (entry?.title ??
-                        (plan ? "Dzień odpoczynku" : "Brak planu"))}
-                  </h2>
-                  {!entry && !plan && (
-                    <button onClick={() => navigateSection("settings")}>
-                      Zaimportuj plan
-                    </button>
-                  )}
-                  {entry && !sick && (
-                    <>
-                      <p>
-                        {entry.time} · {entry.duration} min
-                      </p>
-                      <button onClick={() => navigateSection("training")}>
-                        Otwórz aktywność
-                      </button>
-                    </>
-                  )}
-                </section>
+                <button
+                  className="act-primary"
+                  onClick={() =>
+                    navigateSection(
+                      entry && !sick
+                        ? "training"
+                        : !plan && !sick
+                          ? "settings"
+                          : "plan",
+                    )
+                  }
+                >
+                  {entry && !sick
+                    ? session?.status === "completed"
+                      ? "Zobacz trening"
+                      : entry.type === "gym" || entry.type === "home"
+                        ? "Otwórz trening"
+                        : "Otwórz aktywność"
+                    : !plan && !sick
+                      ? "Zaimportuj plan"
+                      : "Otwórz plan"}
+                  <ArrowRight size={17} aria-hidden="true" />
+                </button>
+              </section>
+              <div className="act-stack">
                 <section className="act-card">
-                  <h2>Kroki</h2>
-                  <p>
-                    {state.steps?.[selected]?.count ?? "Brak danych"} /{" "}
-                    {plan?.steps.find((s) => s.date === selected)?.goal ?? "—"}
+                  <div className="act-panel-title">
+                    <h2>Kroki</h2>
+                    <span className="act-chip">
+                      {selected === today()
+                        ? "Dzisiaj"
+                        : displayShortDate(selected)}
+                    </span>
+                  </div>
+                  <p className="act-metric">
+                    {stepCount ? stepCount.count.toLocaleString("pl-PL") : "—"}
                   </p>
-                  {state.steps?.[selected] &&
-                    (plan?.steps.find((s) => s.date === selected)?.goal ?? 0) >
-                      0 && (
-                      <progress
-                        aria-label="Postęp dziennego celu kroków"
-                        value={Math.min(
-                          state.steps[selected].count,
-                          plan!.steps.find((s) => s.date === selected)!.goal,
-                        )}
-                        max={plan!.steps.find((s) => s.date === selected)!.goal}
-                      />
-                    )}
-                  <small>
-                    {state.steps?.[selected]?.receivedAt
-                      ? `Ostatnia synchronizacja: ${state.steps[selected].receivedAt}`
-                      : "Dane ze Zdrowia Apple nie zostały odebrane."}
-                  </small>
-                  <p>
-                    {localStorage.getItem("activity-shortcut-name") && (
-                      <a
-                        href={`shortcuts://run-shortcut?name=${encodeURIComponent(localStorage.getItem("activity-shortcut-name") ?? "")}`}
-                      >
-                        Synchronizuj kroki
-                      </a>
-                    )}
+                  {stepCount && stepGoal !== undefined && stepGoal > 0 && (
+                    <progress
+                      aria-label="Postęp dziennego celu kroków"
+                      value={Math.min(stepCount.count, stepGoal)}
+                      max={stepGoal}
+                    />
+                  )}
+                  <p className="act-minor">
+                    {stepGoal !== undefined &&
+                      `Cel ${stepGoal.toLocaleString("pl-PL")} · `}
+                    {stepCount
+                      ? `Odczyt: ${new Intl.DateTimeFormat("pl-PL", { dateStyle: "short", timeStyle: "short", timeZone: warsawZone }).format(new Date(stepCount.receivedAt))}`
+                      : "Brak odczytu ze Zdrowia Apple"}
                   </p>
+                  {localStorage.getItem("activity-shortcut-name") && (
+                    <a
+                      className="act-text-link"
+                      href={`shortcuts://run-shortcut?name=${encodeURIComponent(localStorage.getItem("activity-shortcut-name") ?? "")}`}
+                    >
+                      Synchronizuj kroki
+                    </a>
+                  )}
                 </section>
                 <section className="act-card">
                   <h2>Jadłospis</h2>
@@ -959,7 +1373,7 @@ export default function ActivityApp() {
                       return d.toISOString().slice(0, 10);
                     })(),
                   ].map((date, index) => {
-                    const p = planFor(state, date);
+                    const p = planForDate(state, date, "diet");
                     return (
                       <div key={date}>
                         <h3>
@@ -984,8 +1398,12 @@ export default function ActivityApp() {
                                 key={i}
                                 onClick={() => recipeModal(recipe)}
                               >
-                                <span>{m.type}</span>
-                                <strong>{recipe.name}</strong>
+                                <Utensils size={18} aria-hidden="true" />
+                                <span>
+                                  <strong>{recipe.name}</strong>
+                                  <small>{m.type}</small>
+                                </span>
+                                <ChevronRight size={17} aria-hidden="true" />
                               </button>
                             ) : null;
                           })}
@@ -1012,207 +1430,295 @@ export default function ActivityApp() {
                     subskrypcji.
                   </small>
                 </section>
-              </>
-            )}
-            {section === "plan" && (
-              <>
+              </div>
+            </div>
+          )}
+          {section === "plan" && (
+            <>
+              <div className="act-actions act-plan-summary">
+                <span className="act-chip">
+                  Zaplanowane:{" "}
+                  {
+                    state.entries.filter(
+                      (item) =>
+                        planWeek.includes(item.date) &&
+                        !state.illness.includes(item.date),
+                    ).length
+                  }
+                </span>
+                <span className="act-chip">
+                  Ukończone:{" "}
+                  {state.sessions?.filter(
+                    (item) =>
+                      planWeek.includes(item.date) &&
+                      item.status === "completed",
+                  ).length ?? 0}
+                </span>
+              </div>
+              <div className="act-split">
                 <section className="act-card">
-                  <h2>Tydzień</h2>
+                  <div className="act-week-controls">
+                    <button
+                      type="button"
+                      className="module-quiet"
+                      aria-label="Poprzedni tydzień"
+                      onClick={() => selectDate(shiftDate(selected, -7))}
+                    >
+                      <ChevronLeft size={20} aria-hidden="true" />
+                    </button>
+                    <strong>
+                      {displayShortDate(planWeek[0])} –{" "}
+                      {displayShortDate(planWeek[6])}
+                    </strong>
+                    <button
+                      type="button"
+                      className="module-quiet"
+                      aria-label="Następny tydzień"
+                      onClick={() => selectDate(shiftDate(selected, 7))}
+                    >
+                      <ChevronRight size={20} aria-hidden="true" />
+                    </button>
+                  </div>
                   <div className="act-week">
-                    {Array.from({ length: 7 }, (_, i) => {
-                      const d = new Date(`${selected}T00:00:00Z`);
-                      d.setUTCDate(
-                        d.getUTCDate() - ((d.getUTCDay() + 6) % 7) + i,
+                    {planWeek.map((date) => {
+                      const item = state.entries.find(
+                        (activity) => activity.date === date,
                       );
-                      const date = d.toISOString().slice(0, 10);
-                      const item = state.entries.find((e) => e.date === date);
+                      const isSick = state.illness.includes(date);
+                      const Icon = entryIcon(item, isSick);
                       return (
                         <button
+                          type="button"
+                          className="act-row"
                           key={date}
-                          aria-current={date === selected ? "date" : undefined}
-                          onClick={() => setSelected(date)}
+                          aria-pressed={date === selected}
+                          onClick={() => selectDate(date)}
                         >
-                          {date.slice(5)}
-                          <small>
-                            {state.illness.includes(date)
-                              ? "Choroba"
-                              : item
-                                ? `${item.title} · ${item.time}`
-                                : planFor(state, date)
-                                  ? "Odpoczynek"
-                                  : "Brak planu"}
-                          </small>
+                          <span className="act-week-date">
+                            {displayShortDate(date)}
+                          </span>
+                          <Icon size={19} aria-hidden="true" />
+                          <span>
+                            <strong>
+                              {isSick
+                                ? "Dzień choroby"
+                                : (item?.title ??
+                                  (planForDate(state, date, "schedule")
+                                    ? "Odpoczynek"
+                                    : "Brak planu"))}
+                            </strong>
+                            <small>
+                              {item && !isSick ? `${item.time} · ` : ""}
+                              {dayStatus(state, date, item)}
+                            </small>
+                          </span>
+                          <ChevronRight size={17} aria-hidden="true" />
                         </button>
                       );
                     })}
                   </div>
-                </section>
-                <section className="act-card">
-                  <h2>
-                    {entry?.title ?? (plan ? "Odpoczynek" : "Brak planu")}
-                  </h2>
-                  <p>
-                    {sick
-                      ? "Pominięto z powodu choroby"
-                      : entry
-                        ? `${entry.time} · ${entry.duration} min`
-                        : ""}
-                  </p>
-                  {entry && (
-                    <form
-                      onSubmit={async (e) => {
-                        e.preventDefault();
-                        const f = new FormData(e.currentTarget);
-                        await save({
-                          type: "time",
-                          id: entry.id,
-                          time: f.get("time"),
-                        });
-                      }}
-                    >
-                      <label>
-                        Godzina
-                        <input
-                          name="time"
-                          type="time"
-                          defaultValue={entry.time}
-                          required
-                        />
-                      </label>
-                      <button disabled={busy}>Zapisz godzinę</button>
-                    </form>
-                  )}
-                </section>
-                <form
-                  className="act-card"
-                  key={`${selected}-${swapDate}`}
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    const f = new FormData(e.currentTarget);
-                    await save({
-                      type: "swap",
-                      first: selected,
-                      second: swapDate,
-                      ...(entry ? { firstTime: f.get("firstTime") } : {}),
-                      ...(state.entries.find((x) => x.date === swapDate)
-                        ? { secondTime: f.get("secondTime") }
-                        : {}),
-                    });
-                  }}
-                >
-                  <h2>Zamień dni</h2>
-                  <label>
-                    Drugi dzień
+                  <label className="act-date-control">
+                    Przejdź do dnia
                     <input
                       type="date"
-                      value={swapDate}
-                      onChange={(e) => setSwapDate(e.target.value)}
-                      required
+                      value={selected}
+                      onChange={(event) => {
+                        if (event.target.value) selectDate(event.target.value);
+                      }}
                     />
                   </label>
-                  {swapDate && (
-                    <>
-                      <p>
-                        {selected} → {swapDate}: {entry?.title ?? "Odpoczynek"}
-                      </p>
-                      {entry && (
-                        <label>
-                          Nowa godzina pierwszej aktywności
-                          <input
-                            type="time"
-                            name="firstTime"
-                            defaultValue={entry.time}
-                            required
-                          />
-                        </label>
-                      )}
-                      <p>
-                        {swapDate} → {selected}:{" "}
-                        {state.entries.find((x) => x.date === swapDate)
-                          ?.title ?? "Odpoczynek"}
-                      </p>
-                      {state.entries.find((x) => x.date === swapDate) && (
-                        <label>
-                          Nowa godzina drugiej aktywności
-                          <input
-                            type="time"
-                            name="secondTime"
-                            defaultValue={
-                              state.entries.find((x) => x.date === swapDate)
-                                ?.time
-                            }
-                            required
-                          />
-                        </label>
-                      )}
-                      <p>
-                        Zmiany w Kalendarzu Apple mogą pojawić się z
-                        opóźnieniem.
-                      </p>
+                </section>
+                <section className="act-card act-feature" key={selected}>
+                  <p className="act-date-text">{displayDate(selected)}</p>
+                  <h2>{dayTitle}</h2>
+                  <dl className="act-detail">
+                    <div>
+                      <dt>Status</dt>
+                      <dd>{dayStatus(state, selected, entry)}</dd>
+                    </div>
+                    {entry && !sick && (
+                      <>
+                        <div>
+                          <dt>Godzina</dt>
+                          <dd>{entry.time}</dd>
+                        </div>
+                        <div>
+                          <dt>Czas</dt>
+                          <dd>{entry.duration} min</dd>
+                        </div>
+                      </>
+                    )}
+                    <div>
+                      <dt>Cel kroków</dt>
+                      <dd>{stepGoal?.toLocaleString("pl-PL") ?? "—"}</dd>
+                    </div>
+                  </dl>
+                  <div className="act-actions">
+                    {entry && !sick && (
                       <button
-                        disabled={
-                          busy ||
-                          (!entry &&
-                            !state.entries.some((e) => e.date === swapDate))
+                        type="button"
+                        className="act-primary"
+                        onClick={() => navigateSection("training")}
+                      >
+                        <TodayIcon size={17} aria-hidden="true" />{" "}
+                        {entry.type === "gym" || entry.type === "home"
+                          ? "Otwórz trening"
+                          : "Otwórz aktywność"}
+                      </button>
+                    )}
+                    {entry && !session && !sick && (
+                      <button
+                        type="button"
+                        className="act-secondary"
+                        onClick={() =>
+                          setModal(
+                            <Modal
+                              title="Zmień godzinę"
+                              onClose={() => setModal(null)}
+                            >
+                              <form
+                                onSubmit={async (event) => {
+                                  event.preventDefault();
+                                  const fields = new FormData(
+                                    event.currentTarget,
+                                  );
+                                  if (
+                                    await save({
+                                      type: "time",
+                                      id: entry.id,
+                                      time: fields.get("time"),
+                                    })
+                                  )
+                                    setModal(null);
+                                }}
+                              >
+                                <label>
+                                  Godzina
+                                  <input
+                                    name="time"
+                                    type="time"
+                                    defaultValue={entry.time}
+                                    required
+                                  />
+                                </label>
+                                <button className="act-primary">
+                                  Zapisz godzinę
+                                </button>
+                              </form>
+                            </Modal>,
+                          )
                         }
                       >
-                        Zatwierdź zamianę
+                        <Clock size={17} aria-hidden="true" /> Zmień godzinę
                       </button>
-                    </>
-                  )}
-                </form>
-                <form
-                  className="act-card"
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    const f = new FormData(e.currentTarget);
-                    await save({
-                      type: "illness",
-                      from: f.get("from"),
-                      to: f.get("to"),
-                      skipped: f.get("skipped") === "yes",
-                    });
-                  }}
-                >
-                  <h2>Choroba</h2>
-                  <p>
-                    Aktywności zostaną pominięte bez przesuwania dalszego planu.
-                  </p>
-                  <div className="act-fields">
-                    <label>
-                      Od
-                      <input type="date" name="from" defaultValue={selected} />
-                    </label>
-                    <label>
-                      Do
-                      <input type="date" name="to" defaultValue={selected} />
-                    </label>
+                    )}
+                    {!session && !sick && (
+                      <button
+                        type="button"
+                        className="act-secondary"
+                        onClick={() => {
+                          setModal(
+                            <Modal
+                              title="Zamień dzień"
+                              onClose={() => setModal(null)}
+                            >
+                              <SwapForm
+                                selected={selected}
+                                entry={entry}
+                                entries={state.entries}
+                                onSave={async (action) => {
+                                  if (await save(action)) setModal(null);
+                                }}
+                              />
+                            </Modal>,
+                          );
+                        }}
+                      >
+                        <CalendarDays size={17} aria-hidden="true" /> Zamień
+                        dzień
+                      </button>
+                    )}
+                    {session?.status !== "completed" && (
+                      <button
+                        type="button"
+                        className="act-secondary"
+                        onClick={() =>
+                          setModal(
+                            <Modal
+                              title={sick ? "Cofnij chorobę" : "Oznacz chorobę"}
+                              onClose={() => setModal(null)}
+                            >
+                              <p>Wybierz zakres zmiany w planie.</p>
+                              <form
+                                onSubmit={async (event) => {
+                                  event.preventDefault();
+                                  const fields = new FormData(
+                                    event.currentTarget,
+                                  );
+                                  if (
+                                    await save({
+                                      type: "illness",
+                                      from: fields.get("from"),
+                                      to: fields.get("to"),
+                                      skipped: !sick,
+                                    })
+                                  )
+                                    setModal(null);
+                                }}
+                              >
+                                <div className="act-fields">
+                                  <label>
+                                    Od
+                                    <input
+                                      type="date"
+                                      name="from"
+                                      defaultValue={selected}
+                                      required
+                                    />
+                                  </label>
+                                  <label>
+                                    Do
+                                    <input
+                                      type="date"
+                                      name="to"
+                                      defaultValue={selected}
+                                      required
+                                    />
+                                  </label>
+                                </div>
+                                <button className="act-primary">
+                                  {sick ? "Cofnij chorobę" : "Oznacz chorobę"}
+                                </button>
+                              </form>
+                            </Modal>,
+                          )
+                        }
+                      >
+                        {sick ? "Cofnij chorobę" : "Oznacz chorobę"}
+                      </button>
+                    )}
                   </div>
-                  <label>
-                    Zmiana
-                    <select name="skipped">
-                      <option value="yes">Oznacz chorobę</option>
-                      <option value="no">Cofnij chorobę</option>
-                    </select>
-                  </label>
-                  <button disabled={busy}>Zapisz</button>
-                </form>
-              </>
-            )}
-            {section === "training" && (
-              <>
-                {!entry || sick ? (
-                  <p>Brak aktywnego treningu w tym dniu.</p>
-                ) : (
-                  <>
+                </section>
+              </div>
+            </>
+          )}
+          {section === "training" && (
+            <>
+              {!entry || sick ? (
+                <section className="act-card">
+                  <h2>Brak aktywnego treningu w tym dniu</h2>
+                  <button
+                    className="act-primary"
+                    onClick={() => navigateSection("plan")}
+                  >
+                    <CalendarDays size={17} aria-hidden="true" /> Otwórz plan
+                  </button>
+                </section>
+              ) : (
+                <>
+                  {(entry.video || entry.type === "stretch") && (
                     <section className="act-card">
-                      <h2>{entry.title}</h2>
-                      <p>
-                        {entry.time} · {entry.duration} min ·{" "}
-                        {session?.status === "completed"
-                          ? "Wykonano"
-                          : "Do wykonania"}
-                      </p>
+                      <h2>Instrukcja treningu</h2>
                       {entry.video && (
                         <button onClick={() => videoModal(entry.video!)}>
                           Obejrzyj film
@@ -1245,122 +1751,140 @@ export default function ActivityApp() {
                         </form>
                       )}
                     </section>
-                    {session?.status !== "completed" &&
-                      workout?.exercises.map(exerciseForm)}
-                    {session?.status !== "completed" && (
-                      <form
-                        className="act-card"
-                        onSubmit={async (e) => {
-                          e.preventDefault();
-                          const f = new FormData(e.currentTarget);
-                          const distance = number(f.get("distance"));
-                          if (
-                            await save({
-                              type: "complete",
-                              activityId: entry.id,
-                              ...(distance !== null ? { distance } : {}),
-                            })
-                          )
-                            setModal(
-                              <Modal
-                                title="Zapisano"
-                                onClose={() => setModal(null)}
-                              >
-                                <p>Aktywność została zakończona.</p>
-                              </Modal>,
-                            );
-                        }}
-                      >
-                        {entry.type === "walk" && (
-                          <label>
-                            Dystans spaceru · km
-                            <input
-                              name="distance"
-                              inputMode="decimal"
-                              required
-                            />
-                          </label>
-                        )}
-                        <button disabled={busy}>Zakończ aktywność</button>
-                      </form>
+                  )}
+                  {session?.status !== "completed" &&
+                    (workout?.exercises.length ?? 0) > 0 && (
+                      <section className="act-card act-training">
+                        <h2>Ćwiczenia</h2>
+                        <p className="act-minor">
+                          Wynik zapisuje się po opuszczeniu pola, gdy uzupełnisz
+                          wszystkie wartości.
+                        </p>
+                        {workout?.exercises.map(exerciseForm)}
+                      </section>
                     )}
-                  </>
-                )}
-                <section className="act-card">
-                  <h2>Historia treningów</h2>
-                  {[...(state.sessions ?? [])]
-                    .sort((a, b) => b.date.localeCompare(a.date))
-                    .map((s) => (
-                      <details key={s.activityId}>
-                        <summary>
-                          {s.date} ·{" "}
-                          {s.status === "completed"
-                            ? "Zakończono"
-                            : "Rozpoczęto"}
-                        </summary>
-                        {s.plan?.exercises.map((ex) => {
-                          const r = s.results.find(
-                            (x) => x.exerciseId === ex.id,
-                          );
-                          return (
-                            <p key={ex.id}>
-                              {ex.name}:{" "}
-                              {r
-                                ? `${r.sets} × ${r.reps}${r.weight === null ? "" : ` × ${r.weight} kg`}${r.rating ? ` · ocena ${r.rating}` : ""}`
-                                : "Pominięto"}
+                  {session?.status !== "completed" && (
+                    <form
+                      className="act-card"
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const f = new FormData(e.currentTarget);
+                        const distance = number(f.get("distance"));
+                        if (
+                          await save({
+                            type: "complete",
+                            activityId: entry.id,
+                            ...(distance !== null ? { distance } : {}),
+                          })
+                        )
+                          setStatus("Aktywność została ukończona.");
+                      }}
+                    >
+                      {entry.type === "walk" && (
+                        <label>
+                          Dystans spaceru · km
+                          <input name="distance" inputMode="decimal" required />
+                        </label>
+                      )}
+                      <button className="act-primary" disabled={busy}>
+                        <Check size={18} aria-hidden="true" /> Oznacz jako
+                        ukończoną
+                      </button>
+                    </form>
+                  )}
+                </>
+              )}
+              <section className="act-card">
+                <h2>Historia treningów</h2>
+                <label className="act-date-control">
+                  Data treningu
+                  <input
+                    type="date"
+                    value={selected}
+                    onChange={(event) => {
+                      if (event.target.value) selectDate(event.target.value);
+                    }}
+                  />
+                </label>
+                {[...(state.sessions ?? [])]
+                  .sort((a, b) => b.date.localeCompare(a.date))
+                  .map((s) => (
+                    <details key={s.activityId}>
+                      <summary>
+                        {s.date} ·{" "}
+                        {s.status === "completed" ? "Zakończono" : "Rozpoczęto"}
+                      </summary>
+                      {s.plan?.exercises.map((ex) => {
+                        const r = s.results.find((x) => x.exerciseId === ex.id);
+                        return (
+                          <p key={ex.id}>
+                            {ex.name}:{" "}
+                            {r
+                              ? `${r.sets} × ${r.reps}${r.weight === null ? "" : ` × ${r.weight} kg`}${r.rating ? ` · ocena ${r.rating}` : ""}`
+                              : "Pominięto"}
+                          </p>
+                        );
+                      })}
+                      {s.distance !== undefined && (
+                        <p>Dystans: {s.distance} km</p>
+                      )}
+                      {s.results
+                        .filter(
+                          (r) =>
+                            r.suggestion &&
+                            !r.decision &&
+                            r.suggestion.kind !== "limit",
+                        )
+                        .map((r) => (
+                          <div key={r.exerciseId}>
+                            <p>
+                              {r.suggestion?.reason} Propozycja:{" "}
+                              {r.suggestion?.value}
                             </p>
-                          );
-                        })}
-                        {s.distance !== undefined && (
-                          <p>Dystans: {s.distance} km</p>
-                        )}
-                        {s.results
-                          .filter(
-                            (r) =>
-                              r.suggestion &&
-                              !r.decision &&
-                              r.suggestion.kind !== "limit",
-                          )
-                          .map((r) => (
-                            <div key={r.exerciseId}>
-                              <p>
-                                {r.suggestion?.reason} Propozycja:{" "}
-                                {r.suggestion?.value}
-                              </p>
-                              <button
-                                onClick={() =>
-                                  save({
-                                    type: "suggestionDecision",
-                                    activityId: s.activityId,
-                                    exerciseId: r.exerciseId,
-                                    apply: true,
-                                  })
-                                }
-                              >
-                                Zastosuj
-                              </button>{" "}
-                              <button
-                                onClick={() =>
-                                  save({
-                                    type: "suggestionDecision",
-                                    activityId: s.activityId,
-                                    exerciseId: r.exerciseId,
-                                    apply: false,
-                                  })
-                                }
-                              >
-                                Zostaw
-                              </button>
-                            </div>
-                          ))}
-                      </details>
-                    ))}
-                </section>
-              </>
-            )}
-            {section === "diet" && (
-              <>
-                <label>
+                            {(state.exerciseTargets?.[r.exerciseId]
+                              ?.afterDate ?? "") > s.date && (
+                              <p>Nowszy cel został już zatwierdzony.</p>
+                            )}
+                            <button
+                              disabled={
+                                busy ||
+                                (state.exerciseTargets?.[r.exerciseId]
+                                  ?.afterDate ?? "") > s.date
+                              }
+                              onClick={() =>
+                                save({
+                                  type: "suggestionDecision",
+                                  activityId: s.activityId,
+                                  exerciseId: r.exerciseId,
+                                  apply: true,
+                                })
+                              }
+                            >
+                              Zastosuj
+                            </button>{" "}
+                            <button
+                              onClick={() =>
+                                save({
+                                  type: "suggestionDecision",
+                                  activityId: s.activityId,
+                                  exerciseId: r.exerciseId,
+                                  apply: false,
+                                })
+                              }
+                            >
+                              Zostaw
+                            </button>
+                          </div>
+                        ))}
+                    </details>
+                  ))}
+              </section>
+            </>
+          )}
+          {section === "diet" && (
+            <>
+              <div className="act-toolbar">
+                <label className="act-date-control">
                   Data jadłospisu
                   <input
                     type="date"
@@ -1370,54 +1894,139 @@ export default function ActivityApp() {
                     }}
                   />
                 </label>
-                <div>
-                  <button onClick={() => setMealDate(today())}>Dzisiaj</button>{" "}
-                  <button onClick={() => setMealDate(shiftDate(today(), 1))}>
+                <div className="act-segments" aria-label="Dzień jadłospisu">
+                  <button
+                    type="button"
+                    aria-pressed={mealDate === today()}
+                    onClick={() => setMealDate(today())}
+                  >
+                    Dzisiaj
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={mealDate === shiftDate(today(), 1)}
+                    onClick={() => setMealDate(shiftDate(today(), 1))}
+                  >
                     Jutro
                   </button>
                 </div>
+              </div>
+              <div className="act-split">
+                <div className="act-stack">
+                  <section className="act-card">
+                    <h2>Posiłki</h2>
+                    {!currentPlan?.meals.some((m) => m.date === mealDate) && (
+                      <p>Brak jadłospisu na ten dzień.</p>
+                    )}
+                    {currentPlan?.meals
+                      .filter((m) => m.date === mealDate)
+                      .map((m, i) => {
+                        const recipe = currentPlan.recipes.find(
+                          (r) => r.id === m.recipeId,
+                        );
+                        return recipe ? (
+                          <button
+                            className="act-row"
+                            key={i}
+                            onClick={() => recipeModal(recipe)}
+                          >
+                            <Utensils size={18} aria-hidden="true" />
+                            <span>
+                              <strong>{recipe.name}</strong>
+                              <small>{m.type}</small>
+                            </span>
+                            <ChevronRight size={17} aria-hidden="true" />
+                          </button>
+                        ) : null;
+                      }) ?? null}
+                  </section>
+                  <form
+                    className="act-card"
+                    key={mealDate}
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (
+                        await save({
+                          type: "note",
+                          date: mealDate,
+                          text:
+                            noteDrafts[mealDate] ??
+                            state.notes?.[mealDate] ??
+                            "",
+                        })
+                      ) {
+                        const next = { ...noteDrafts };
+                        delete next[mealDate];
+                        setNoteDrafts(next);
+                        localStorage.setItem(
+                          "activity-note-drafts-v1",
+                          JSON.stringify(next),
+                        );
+                      }
+                    }}
+                  >
+                    <label>
+                      Notatka
+                      <textarea
+                        name="note"
+                        value={
+                          noteDrafts[mealDate] ?? state.notes?.[mealDate] ?? ""
+                        }
+                        onChange={(e) => {
+                          const next = {
+                            ...noteDrafts,
+                            [mealDate]: e.target.value,
+                          };
+                          setNoteDrafts(next);
+                          localStorage.setItem(
+                            "activity-note-drafts-v1",
+                            JSON.stringify(next),
+                          );
+                        }}
+                      />
+                    </label>
+                    <p>
+                      Notatka nie zmienia jadłospisu ani zakupów.{" "}
+                      {noteDrafts[mealDate] !== undefined
+                        ? "Zapisano roboczo na urządzeniu."
+                        : ""}
+                    </p>
+                    <button disabled={busy}>Zapisz notatkę</button>
+                  </form>
+                </div>
                 <section className="act-card">
-                  <h2>Posiłki</h2>
-                  {!currentPlan?.meals.some((m) => m.date === mealDate) && (
-                    <p>Brak jadłospisu na ten dzień.</p>
-                  )}
-                  {currentPlan?.meals
-                    .filter((m) => m.date === mealDate)
-                    .map((m, i) => {
-                      const recipe = currentPlan.recipes.find(
-                        (r) => r.id === m.recipeId,
-                      );
-                      return recipe ? (
-                        <button
-                          className="act-row"
-                          key={i}
-                          onClick={() => recipeModal(recipe)}
-                        >
-                          <span>{m.type}</span>
-                          <strong>{recipe.name}</strong>
-                        </button>
-                      ) : null;
-                    }) ?? null}
-                </section>
-                <section className="act-card">
-                  <h2>
-                    Zakupy · {weekStart} – {shiftDate(weekStart, 6)}
-                  </h2>
-                  <p>Od niedzieli do soboty</p>
-                  <div>
+                  <h2>Zakupy</h2>
+
+                  <div className="act-week-controls">
                     <button
+                      type="button"
+                      className="module-quiet"
+                      aria-label="Poprzedni tydzień zakupów"
                       onClick={() => setMealDate(shiftDate(mealDate, -7))}
                     >
-                      Poprzedni tydzień
-                    </button>{" "}
-                    <button onClick={() => setMealDate(shiftDate(mealDate, 7))}>
-                      Następny tydzień
+                      <ChevronLeft size={20} aria-hidden="true" />
+                    </button>
+                    <strong>
+                      {displayShortDate(weekStart)} –{" "}
+                      {displayShortDate(shiftDate(weekStart, 6))}
+                    </strong>
+                    <button
+                      type="button"
+                      className="module-quiet"
+                      aria-label="Następny tydzień zakupów"
+                      onClick={() => setMealDate(shiftDate(mealDate, 7))}
+                    >
+                      <ChevronRight size={20} aria-hidden="true" />
                     </button>
                   </div>
+                  {!shopping.size && <p>Brak produktów na ten tydzień.</p>}
                   {shoppingError && <p role="alert">{shoppingError}</p>}
                   {!shoppingError &&
                     [...shopping.values()].map((item) => (
-                      <label key={JSON.stringify([item.id, item.unit])}>
+                      <label
+                        className="act-check-row"
+                        key={JSON.stringify([item.id, item.unit])}
+                      >
                         <input
                           type="checkbox"
                           checked={
@@ -1439,72 +2048,23 @@ export default function ActivityApp() {
                       </label>
                     ))}
                 </section>
-                <form
-                  className="act-card"
-                  key={mealDate}
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    if (
-                      await save({
-                        type: "note",
-                        date: mealDate,
-                        text:
-                          noteDrafts[mealDate] ?? state.notes?.[mealDate] ?? "",
-                      })
-                    ) {
-                      const next = { ...noteDrafts };
-                      delete next[mealDate];
-                      setNoteDrafts(next);
-                      localStorage.setItem(
-                        "activity-note-drafts-v1",
-                        JSON.stringify(next),
-                      );
-                    }
-                  }}
+              </div>
+            </>
+          )}
+          {section === "progress" && (
+            <>
+              <label className="act-date-control">
+                Zakres
+                <select
+                  value={range}
+                  onChange={(e) => setRange(e.target.value)}
                 >
-                  <label>
-                    Notatka
-                    <textarea
-                      name="note"
-                      value={
-                        noteDrafts[mealDate] ?? state.notes?.[mealDate] ?? ""
-                      }
-                      onChange={(e) => {
-                        const next = {
-                          ...noteDrafts,
-                          [mealDate]: e.target.value,
-                        };
-                        setNoteDrafts(next);
-                        localStorage.setItem(
-                          "activity-note-drafts-v1",
-                          JSON.stringify(next),
-                        );
-                      }}
-                    />
-                  </label>
-                  <p>
-                    Notatka nie zmienia jadłospisu ani zakupów.{" "}
-                    {noteDrafts[mealDate] !== undefined
-                      ? "Zapisano roboczo na urządzeniu."
-                      : ""}
-                  </p>
-                  <button disabled={busy}>Zapisz notatkę</button>
-                </form>
-              </>
-            )}
-            {section === "progress" && (
-              <>
-                <label>
-                  Zakres
-                  <select
-                    value={range}
-                    onChange={(e) => setRange(e.target.value)}
-                  >
-                    <option value="1">Miesiąc</option>
-                    <option value="3">3 miesiące</option>
-                    <option value="all">Cała historia</option>
-                  </select>
-                </label>
+                  <option value="1">Miesiąc</option>
+                  <option value="3">3 miesiące</option>
+                  <option value="all">Cała historia</option>
+                </select>
+              </label>
+              <div className="act-chart-grid">
                 {(["weight", "fat"] as const).map((metric) => {
                   const start =
                     range === "all" ? "0000-01-01" : monthsAgo(Number(range));
@@ -1514,131 +2074,167 @@ export default function ActivityApp() {
                       items={state.measurements ?? []}
                       from={start}
                       metric={metric}
-                      label={metric === "weight" ? "Waga" : "Tkanka tłuszczowa"}
+                      label={
+                        metric === "weight" ? "Masa ciała" : "Tkanka tłuszczowa"
+                      }
                       unit={metric === "weight" ? "kg" : "p.p."}
                     />
                   );
                 })}
-                <form
-                  className="act-card"
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    const f = new FormData(e.currentTarget);
-                    await save({
-                      type: "measurement",
-                      date: f.get("date"),
-                      weight: number(f.get("weight")),
-                      fat: number(f.get("fat")),
-                    });
-                  }}
-                >
-                  <h2>Dodaj pomiar</h2>
-                  <label>
-                    Data
-                    <input
-                      type="date"
-                      name="date"
-                      defaultValue={today()}
-                      required
-                    />
-                  </label>
-                  <div className="act-fields">
-                    <label>
-                      Waga · kg
-                      <input name="weight" inputMode="decimal" />
-                    </label>
-                    <label>
-                      Tkanka tłuszczowa · %
-                      <input name="fat" inputMode="decimal" />
-                    </label>
-                  </div>
-                  <button disabled={busy}>Zapisz pomiar</button>
-                </form>
-                <section className="act-card">
-                  <h2>Historia pomiarów</h2>
-                  {[...(state.measurements ?? [])]
-                    .sort((a, b) => b.date.localeCompare(a.date))
-                    .map((m) => (
-                      <p key={m.date}>
-                        {m.date}: {m.weight !== null ? `${m.weight} kg` : ""}{" "}
-                        {m.fat !== null ? `${m.fat}%` : ""}
-                      </p>
-                    ))}
-                </section>
-              </>
-            )}
-            {section === "settings" && (
-              <>
-                <section className="act-card">
-                  <h2>Import planu</h2>
-                  <input
-                    aria-label="Plik planu JSON"
-                    type="file"
-                    accept="application/json,.json"
-                    onChange={async (e) => {
-                      try {
-                        const file = e.target.files?.[0];
-                        if (file) {
-                          const raw = JSON.parse(await file.text());
-                          const parsed =
-                            raw?.kind === "activity-plan"
-                              ? planSchema.safeParse(raw)
-                              : partSchema.safeParse(raw);
-                          if (!parsed.success) {
-                            setPreview(undefined);
-                            setPreviewPlan(undefined);
-                            setError(
-                              parsed.error.issues
-                                .map((i) => `${i.path.join(".")}: ${i.message}`)
-                                .join("; "),
-                            );
-                          } else {
-                            const effective =
-                              raw.kind === "activity-plan"
-                                ? parsed.data
-                                : combinePart(state, parsed.data);
-                            setError("");
-                            setPreview(parsed.data);
-                            setPreviewPlan(effective as Plan);
-                          }
+              </div>
+              <section className="act-card">
+                <h2>Historia pomiarów</h2>
+                {state.measurements?.length ? (
+                  <table className="act-data-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Data</th>
+                        <th scope="col">Masa ciała</th>
+                        <th scope="col">Tkanka tłuszczowa</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[...state.measurements]
+                        .sort((a, b) => b.date.localeCompare(a.date))
+                        .map((item) => (
+                          <tr key={item.date}>
+                            <th scope="row">
+                              <time dateTime={item.date}>
+                                {displayShortDate(item.date)}{" "}
+                                {item.date.slice(0, 4)}
+                              </time>
+                            </th>
+                            <td>
+                              {item.weight !== null
+                                ? `${item.weight.toLocaleString("pl-PL")} kg`
+                                : "—"}
+                            </td>
+                            <td>
+                              {item.fat !== null
+                                ? `${item.fat.toLocaleString("pl-PL")}%`
+                                : "—"}
+                            </td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                ) : (
+                  <p>Brak pomiarów.</p>
+                )}
+              </section>
+            </>
+          )}
+          {section === "settings" && (
+            <>
+              <section className="act-card">
+                <h2>Import planu</h2>
+                <input
+                  aria-label="Plik planu JSON"
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={async (e) => {
+                    const input = e.currentTarget;
+                    try {
+                      const file = input.files?.[0];
+                      if (file) {
+                        const raw = JSON.parse(await file.text());
+                        const parsed =
+                          raw?.kind === "activity-plan"
+                            ? planSchema.safeParse(raw)
+                            : partSchema.safeParse(raw);
+                        if (!parsed.success) {
+                          setPreview(undefined);
+                          setPreviewPlan(undefined);
+                          setError(
+                            parsed.error.issues
+                              .map((i) => `${i.path.join(".")}: ${i.message}`)
+                              .join("; "),
+                          );
+                        } else {
+                          const action =
+                            parsed.data.kind === "activity-plan"
+                              ? { type: "importPlan", plan: parsed.data }
+                              : { type: "importPart", part: parsed.data };
+                          const next = applyActivityAction(
+                            state,
+                            action,
+                            today(),
+                          );
+                          const importedPlan = next.plans.at(-1) as
+                            Plan | undefined;
+                          setError("");
+                          setPreview(parsed.data);
+                          setPreviewPlan(importedPlan);
+                          setPreviewUnchanged(
+                            next.plans.length === state.plans.length,
+                          );
                         }
-                      } catch (e) {
-                        setPreview(undefined);
-                        setPreviewPlan(undefined);
-                        setError(
-                          e instanceof SyntaxError
-                            ? "Niepoprawny plik JSON."
-                            : (e as Error).message,
-                        );
                       }
-                    }}
-                  />
-                  {preview !== undefined && previewPlan && (
+                    } catch (e) {
+                      setPreview(undefined);
+                      setPreviewPlan(undefined);
+                      setError(
+                        e instanceof SyntaxError
+                          ? "Niepoprawny plik JSON."
+                          : (e as Error).message,
+                      );
+                    } finally {
+                      input.value = "";
+                    }
+                  }}
+                />
+                {previewUnchanged && preview !== undefined && (
+                  <p role="status">Ten plik został już zaimportowany.</p>
+                )}
+                {!previewUnchanged &&
+                  preview !== undefined &&
+                  previewPlan &&
+                  previewFrom && (
                     <>
                       <p>
-                        Zakres: {previewPlan.start} – {previewPlan.end}.
-                        Aktywności: {previewPlan.activities.length}; treningi:{" "}
-                        {previewPlan.workouts.length}; przepisy:{" "}
-                        {previewPlan.recipes.length}; posiłki:{" "}
-                        {previewPlan.meals.length}.
+                        {previewFrom <= previewPlan.end
+                          ? `Zmiany obowiązują od ${previewFrom} do ${previewPlan.end}.`
+                          : "Zakres pliku jest w przeszłości. Ten import nie zmieni widocznego planu."}
                       </p>
+                      {previewKind === "activity-diet" ? (
+                        <p>
+                          Przepisy: {previewPlan.recipes.length}. Posiłki od
+                          daty wejścia w życie:{" "}
+                          {
+                            previewPlan.meals.filter(
+                              (meal) => meal.date >= previewFrom,
+                            ).length
+                          }
+                          .
+                        </p>
+                      ) : (
+                        <p>
+                          Treningi: {previewPlan.workouts.length}.
+                          {previewKind === "activity-plan" && (
+                            <>
+                              {" "}
+                              Przepisy: {previewPlan.recipes.length}. Posiłki od
+                              daty wejścia w życie:{" "}
+                              {
+                                previewPlan.meals.filter(
+                                  (meal) => meal.date >= previewFrom,
+                                ).length
+                              }
+                              .
+                            </>
+                          )}
+                        </p>
+                      )}
+                      {previewChanges && (
+                        <p>
+                          Zmiany w harmonogramie: dodane {previewChanges.added},
+                          zmienione {previewChanges.changed}, usunięte{" "}
+                          {previewChanges.removed}.
+                        </p>
+                      )}
                       <p>
-                        Zmiany przyszłych aktywności: dodane{" "}
-                        {summarizeChanges(state, previewPlan).added}, zmienione{" "}
-                        {summarizeChanges(state, previewPlan).changed}, usunięte{" "}
-                        {summarizeChanges(state, previewPlan).removed}.
-                      </p>
-                      <p>
-                        Historia i rozpoczęte sesje zostaną zachowane.{" "}
-                        {
-                          previewPlan.activities.filter((a) =>
-                            (state.sessions ?? []).some(
-                              (s) => s.date === a.date,
-                            ),
-                          ).length
-                        }{" "}
-                        dni koliduje z rozpoczętymi sesjami i pozostanie bez
-                        zmiany.
+                        Zapisane sesje i dane z wcześniejszych dni zostaną
+                        zachowane.
                       </p>
                       <details>
                         <summary>Pokaż zawartość pliku</summary>
@@ -1649,8 +2245,7 @@ export default function ActivityApp() {
                         onClick={async () => {
                           if (
                             await save(
-                              (preview as { kind: string }).kind ===
-                                "activity-plan"
+                              previewKind === "activity-plan"
                                 ? { type: "importPlan", plan: preview }
                                 : { type: "importPart", part: preview },
                             )
@@ -1664,118 +2259,122 @@ export default function ActivityApp() {
                       </button>
                     </>
                   )}
-                </section>
-                <section className="act-card">
-                  <h2>Kopia Aktywności</h2>
-                  <p>
-                    Kopia obejmuje wyłącznie Aktywność. Przywrócenie zastąpi jej
-                    aktualne dane.
-                  </p>
-                  <button
-                    onClick={() => {
-                      const backup = exportActivityBackup(state);
-                      const url = URL.createObjectURL(
-                        new Blob([JSON.stringify(backup, null, 2)], {
-                          type: "application/json",
-                        }),
-                      );
-                      const a = document.createElement("a");
-                      a.href = url;
-                      a.download = "aktywnosc-kopia.json";
-                      a.click();
-                      URL.revokeObjectURL(url);
-                    }}
-                  >
-                    Pobierz kopię
-                  </button>
-                  <label>
-                    Przywróć kopię
-                    <input
-                      type="file"
-                      accept="application/json,.json"
-                      onChange={async (e) => {
-                        try {
-                          const file = e.target.files?.[0];
-                          if (!file) return;
-                          const parsed = backupSchema.safeParse(
-                            JSON.parse(await file.text()),
-                          );
-                          if (!parsed.success)
-                            throw Error("Niepoprawna kopia Aktywności.");
-                          if (
-                            window.confirm(
-                              "Przywrócić kopię i zastąpić obecne dane Aktywności? Budżet pozostanie bez zmian.",
-                            )
+              </section>
+              <section className="act-card">
+                <h2>Kopia Aktywności</h2>
+                <p>
+                  Kopia obejmuje wyłącznie Aktywność. Przywrócenie zastąpi jej
+                  aktualne dane.
+                </p>
+                <button
+                  onClick={() => {
+                    const backup = exportActivityBackup(state);
+                    const url = URL.createObjectURL(
+                      new Blob([JSON.stringify(backup, null, 2)], {
+                        type: "application/json",
+                      }),
+                    );
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = "aktywnosc-kopia.json";
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                >
+                  Pobierz kopię
+                </button>
+                <label>
+                  Przywróć kopię
+                  <input
+                    type="file"
+                    accept="application/json,.json"
+                    onChange={async (e) => {
+                      try {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const parsed = backupSchema.safeParse(
+                          JSON.parse(await file.text()),
+                        );
+                        if (!parsed.success)
+                          throw Error("Niepoprawna kopia Aktywności.");
+                        if (
+                          window.confirm(
+                            "Przywrócić kopię i zastąpić obecne dane Aktywności? Budżet pozostanie bez zmian.",
                           )
-                            await save({
-                              type: "restoreBackup",
-                              backup: parsed.data,
-                            });
-                        } catch (err) {
-                          setError((err as Error).message);
-                        } finally {
-                          e.target.value = "";
-                        }
-                      }}
-                    />
-                  </label>
-                </section>
-                <section className="act-card">
-                  <h2>Eksport do analizy</h2>
-                  <p>
-                    Eksport JSON rozdziela plan, zapisane wyniki, dni choroby,
-                    kroki, notatki i pomiary. Jadłospis jest planem, a nie
-                    rejestrem spożycia.
-                  </p>
-                  <details>
-                    <summary>Prompty dla LLM</summary>
-                    <h3>Przygotowanie planu</h3>
-                    <p>
-                      Przygotuj pakiet JSON zgodny ze schematem planu 1.0. Użyj
-                      Europe/Warsaw, rzeczywistych dat, stabilnych
-                      identyfikatorów i najwyżej jednej aktywności dziennie.
-                      Składniki podaj dla jednej osoby z jednostkami. Nie
-                      wymyślaj brakujących informacji.
-                    </p>
-                    <h3>Analiza okresu</h3>
-                    <p>
-                      Przeanalizuj eksport, oddziel plan od zapisanych wyników.
-                      Nie zakładaj wykonania każdej serii, zwłaszcza przy ocenie
-                      1. Uwzględnij chorobę, pominięcia, kroki, spacery, pomiary
-                      i notatki. Jadłospis nie jest rejestrem spożycia.
-                    </p>
-                    <h3>Kolejny plan</h3>
-                    <p>
-                      Na podstawie analizy i obowiązującego planu przygotuj
-                      kolejny pakiet zgodny ze schematem. Zachowaj
-                      identyfikatory ćwiczeń i składników, uwzględnij limity i
-                      nie traktuj choroby jak zaległości. Nie wymyślaj wyników.
-                    </p>
-                  </details>
-                  <label>
-                    Zakres
-                    <select
-                      value={exportPreset}
-                      onChange={(e) => setExportPreset(e.target.value)}
-                    >
-                      <option value="1">Miesiąc</option>
-                      <option value="3">3 miesiące</option>
-                      <option value="all">Cała historia</option>
-                      <option value="custom">Własny zakres</option>
-                    </select>
-                  </label>
-                  <form
-                    key={exportPreset}
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const f = new FormData(e.currentTarget);
-                      const from = String(f.get("from"));
-                      const to = String(f.get("to"));
-                      if (from > to) {
-                        setError("Koniec zakresu poprzedza początek.");
-                        return;
+                        )
+                          await save({
+                            type: "restoreBackup",
+                            backup: parsed.data,
+                          });
+                      } catch (err) {
+                        setError((err as Error).message);
+                      } finally {
+                        e.target.value = "";
                       }
-                      const result = exportAnalysis(state, from, to);
+                    }}
+                  />
+                </label>
+              </section>
+              <section className="act-card">
+                <h2>Eksport do analizy</h2>
+                <p>
+                  Eksport JSON rozdziela plan, zapisane wyniki, dni choroby,
+                  kroki, notatki i pomiary. Jadłospis jest planem, a nie
+                  rejestrem spożycia.
+                </p>
+                <details>
+                  <summary>Prompty dla LLM</summary>
+                  <h3>Przygotowanie planu</h3>
+                  <p>
+                    Przygotuj pakiet JSON zgodny ze schematem planu 1.0. Użyj
+                    Europe/Warsaw, rzeczywistych dat, stabilnych identyfikatorów
+                    i najwyżej jednej aktywności dziennie. Składniki podaj dla
+                    jednej osoby z jednostkami. Nie wymyślaj brakujących
+                    informacji.
+                  </p>
+                  <h3>Analiza okresu</h3>
+                  <p>
+                    Przeanalizuj eksport, oddziel plan od zapisanych wyników.
+                    Nie zakładaj wykonania każdej serii, zwłaszcza przy ocenie
+                    1. Uwzględnij chorobę, pominięcia, kroki, spacery, pomiary i
+                    notatki. Jadłospis nie jest rejestrem spożycia.
+                  </p>
+                  <h3>Kolejny plan</h3>
+                  <p>
+                    Na podstawie analizy i obowiązującego planu przygotuj
+                    kolejny pakiet zgodny ze schematem. Zachowaj identyfikatory
+                    ćwiczeń i składników. Nadaj pakietowi nowy identyfikator i
+                    użyj dat przyszłego okresu. Uwzględnij limity i dni choroby.
+                    Nie dopisuj wyników z przeszłości.
+                  </p>
+                </details>
+                <label>
+                  Zakres
+                  <select
+                    value={exportPreset}
+                    onChange={(e) => setExportPreset(e.target.value)}
+                  >
+                    <option value="1">Miesiąc</option>
+                    <option value="3">3 miesiące</option>
+                    <option value="all">Cała historia</option>
+                    <option value="custom">Własny zakres</option>
+                  </select>
+                </label>
+                <form
+                  key={exportPreset}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const f = new FormData(e.currentTarget);
+                    const from = String(f.get("from"));
+                    const to = String(f.get("to"));
+                    if (from > to) {
+                      setError("Koniec zakresu poprzedza początek.");
+                      return;
+                    }
+                    try {
+                      const result = exportAnalysis(state, from, to, {
+                        includePreviousResults,
+                      });
                       const url = URL.createObjectURL(
                         new Blob([JSON.stringify(result, null, 2)], {
                           type: "application/json",
@@ -1783,196 +2382,198 @@ export default function ActivityApp() {
                       );
                       const a = document.createElement("a");
                       a.href = url;
-                      a.download = "aktywnosc-analiza.json";
+                      a.download = `aktywnosc-analiza-${from}_${to}.json`;
                       a.click();
                       URL.revokeObjectURL(url);
-                    }}
-                  >
-                    <label>
-                      Od
-                      <input
-                        type="date"
-                        name="from"
-                        defaultValue={
-                          exportPreset === "all"
-                            ? [
-                                today(),
-                                ...state.entries.map((x) => x.date),
-                                ...state.plans.map((p) => p.start),
-                                ...(state.sessions ?? []).map((x) => x.date),
-                                ...(state.measurements ?? []).map(
-                                  (x) => x.date,
-                                ),
-                                ...state.illness,
-                                ...Object.keys(state.steps ?? {}),
-                                ...Object.keys(state.notes ?? {}),
-                              ].sort()[0]
-                            : exportPreset === "3"
-                              ? monthsAgo(3)
-                              : monthsAgo(1)
-                        }
-                        required
-                      />
-                    </label>
-                    <label>
-                      Do
-                      <input
-                        type="date"
-                        name="to"
-                        defaultValue={today()}
-                        required
-                      />
-                    </label>
-                    <button>Pobierz dane</button>
-                  </form>
-                </section>
-                <section className="act-card">
-                  <h2>Kroki ze Zdrowia</h2>
-                  <p>
-                    Skrót powinien przesłać dzienną sumę jako JSON: date i
-                    count. Uruchomienie Skrótu samo nie zmienia wyniku.
-                  </p>
+                      setError("");
+                    } catch (error) {
+                      setError((error as Error).message);
+                    }
+                  }}
+                >
                   <label>
-                    Nazwa Skrótu na iPhonie
+                    Od
                     <input
+                      type="date"
+                      name="from"
                       defaultValue={
-                        localStorage.getItem("activity-shortcut-name") ?? ""
+                        exportPreset === "all"
+                          ? [
+                              today(),
+                              ...state.entries.map((x) => x.date),
+                              ...state.plans.map((p) => p.start),
+                              ...(state.sessions ?? []).map((x) => x.date),
+                              ...(state.measurements ?? []).map((x) => x.date),
+                              ...state.illness,
+                              ...Object.keys(state.steps ?? {}),
+                              ...Object.keys(state.notes ?? {}),
+                            ].sort()[0]
+                          : exportPreset === "3"
+                            ? monthsAgo(3)
+                            : monthsAgo(1)
                       }
-                      onBlur={(e) =>
-                        localStorage.setItem(
-                          "activity-shortcut-name",
-                          e.target.value,
-                        )
-                      }
+                      required
                     />
                   </label>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        if (
-                          !window.confirm(
-                            "Nowy adres unieważni poprzedni adres Skrótu. Utworzyć nowy?",
-                          )
-                        )
-                          return;
-                        const r = await fetch("/api/activity/steps-key", {
-                          method: "POST",
-                          headers: { "X-Activity-Request": "1" },
-                        });
-                        const data = await r.json();
-                        if (!r.ok) throw Error(data.error);
-                        setStepsUrl(data.url);
-                      } catch (e) {
-                        setError((e as Error).message);
+                  <label>
+                    Do
+                    <input
+                      type="date"
+                      name="to"
+                      defaultValue={today()}
+                      required
+                    />
+                  </label>
+                  <label className="act-check-row">
+                    <input
+                      type="checkbox"
+                      checked={includePreviousResults}
+                      onChange={(event) =>
+                        setIncludePreviousResults(event.target.checked)
                       }
-                    }}
-                  >
-                    Utwórz adres dla Skrótu
-                  </button>
-                  {stepsUrl && (
-                    <label>
-                      Prywatny adres API
-                      <input readOnly value={stepsUrl} />
-                    </label>
-                  )}
-                </section>
-                <section className="act-card">
-                  <h2>Apple Calendar</h2>
-                  <p>
-                    Próba przypomnień i odświeżania wymaga sprawdzenia na
-                    iPhonie. Udostępnienie planu nie potwierdza przypomnień.
-                    Apple może odświeżać kalendarz z opóźnieniem.
-                  </p>
-                  <form
-                    key={JSON.stringify(state.supplements)}
-                    onSubmit={async (e) => {
-                      e.preventDefault();
-                      const f = new FormData(e.currentTarget);
-                      await save({
-                        type: "supplements",
-                        creatine: f.get("creatine") || null,
-                        protein: f.get("protein") || null,
+                    />
+                    Dołącz ostatni wynik każdego ćwiczenia sprzed okresu
+                  </label>
+                  <button>Pobierz dane</button>
+                </form>
+              </section>
+              <section className="act-card">
+                <h2>Kroki ze Zdrowia</h2>
+                <p>
+                  Skrót powinien przesłać dzienną sumę jako JSON: date i count.
+                  Uruchomienie Skrótu samo nie zmienia wyniku.
+                </p>
+                <label>
+                  Nazwa Skrótu na iPhonie
+                  <input
+                    defaultValue={
+                      localStorage.getItem("activity-shortcut-name") ?? ""
+                    }
+                    onBlur={(e) =>
+                      localStorage.setItem(
+                        "activity-shortcut-name",
+                        e.target.value,
+                      )
+                    }
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      if (
+                        !window.confirm(
+                          "Nowy adres unieważni poprzedni adres Skrótu. Utworzyć nowy?",
+                        )
+                      )
+                        return;
+                      const r = await fetch("/api/activity/steps-key", {
+                        method: "POST",
+                        headers: { "X-Activity-Request": "1" },
                       });
-                    }}
-                  >
-                    <label>
-                      Kreatyna · codziennie
-                      <input
-                        type="time"
-                        name="creatine"
-                        defaultValue={state.supplements?.creatine ?? ""}
-                      />
-                    </label>
-                    <label>
-                      Białko · codziennie
-                      <input
-                        type="time"
-                        name="protein"
-                        defaultValue={state.supplements?.protein ?? ""}
-                      />
-                    </label>
-                    <button disabled={busy}>Zapisz godziny</button>
-                  </form>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        if (
-                          !window.confirm(
-                            "Nowy adres unieważni poprzednią subskrypcję. Utworzyć nowy?",
-                          )
+                      const data = await r.json();
+                      if (!r.ok) throw Error(data.error);
+                      setStepsUrl(data.url);
+                    } catch (e) {
+                      setError((e as Error).message);
+                    }
+                  }}
+                >
+                  Utwórz adres dla Skrótu
+                </button>
+                {stepsUrl && (
+                  <label>
+                    Prywatny adres API
+                    <input readOnly value={stepsUrl} />
+                  </label>
+                )}
+              </section>
+              <section className="act-card">
+                <h2>Apple Calendar</h2>
+                <p>
+                  Próba przypomnień i odświeżania wymaga sprawdzenia na iPhonie.
+                  Udostępnienie planu nie potwierdza przypomnień. Apple może
+                  odświeżać kalendarz z opóźnieniem.
+                </p>
+                <form
+                  key={JSON.stringify(state.supplements)}
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const f = new FormData(e.currentTarget);
+                    await save({
+                      type: "supplements",
+                      creatine: f.get("creatine") || null,
+                      protein: f.get("protein") || null,
+                    });
+                  }}
+                >
+                  <label>
+                    Kreatyna · codziennie
+                    <input
+                      type="time"
+                      name="creatine"
+                      defaultValue={state.supplements?.creatine ?? ""}
+                    />
+                  </label>
+                  <label>
+                    Białko · codziennie
+                    <input
+                      type="time"
+                      name="protein"
+                      defaultValue={state.supplements?.protein ?? ""}
+                    />
+                  </label>
+                  <button disabled={busy}>Zapisz godziny</button>
+                </form>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      if (
+                        !window.confirm(
+                          "Nowy adres unieważni poprzednią subskrypcję. Utworzyć nowy?",
                         )
-                          return;
-                        const r = await fetch("/api/activity/calendar-key", {
-                          method: "POST",
-                          headers: { "X-Activity-Request": "1" },
-                        });
-                        const data = await r.json();
-                        if (!r.ok) throw Error(data.error);
-                        setCalendarUrl(data.url);
-                      } catch (e) {
-                        setError((e as Error).message);
-                      }
-                    }}
-                  >
-                    Utwórz prywatny adres kalendarza
-                  </button>
-                  {calendarUrl && (
-                    <>
-                      <p>
-                        Nowy adres unieważnił poprzedni. Zachowaj go w
-                        tajemnicy; każdy posiadacz może odczytać kalendarz.
-                      </p>
-                      <label>
-                        Adres subskrypcji
-                        <input readOnly value={calendarUrl} />
-                      </label>
-                      <a href={calendarUrl.replace(/^https:/, "webcal:")}>
-                        Otwórz subskrypcję
-                      </a>
-                    </>
-                  )}
-                </section>
-                <a href="/">Wróć do wyboru modułu</a>
-              </>
-            )}
-          </>
-        )}
-        <nav className="act-bottom" aria-label="Nawigacja Aktywności">
-          {sections.map(([id, label, Icon]) => (
-            <button
-              key={id}
-              aria-current={section === id ? "page" : undefined}
-              onClick={() => navigateSection(id)}
-            >
-              <Icon aria-hidden="true" />
-              <span>{label}</span>
-            </button>
-          ))}
-        </nav>
-      </main>
-      {modal}
-    </div>
+                      )
+                        return;
+                      const r = await fetch("/api/activity/calendar-key", {
+                        method: "POST",
+                        headers: { "X-Activity-Request": "1" },
+                      });
+                      const data = await r.json();
+                      if (!r.ok) throw Error(data.error);
+                      setCalendarUrl(data.url);
+                    } catch (e) {
+                      setError((e as Error).message);
+                    }
+                  }}
+                >
+                  Utwórz prywatny adres kalendarza
+                </button>
+                {calendarUrl && (
+                  <>
+                    <p>
+                      Nowy adres unieważnił poprzedni. Zachowaj go w tajemnicy;
+                      każdy posiadacz może odczytać kalendarz.
+                    </p>
+                    <label>
+                      Adres subskrypcji
+                      <input readOnly value={calendarUrl} />
+                    </label>
+                    <a href={calendarUrl.replace(/^https:/, "webcal:")}>
+                      Otwórz subskrypcję
+                    </a>
+                  </>
+                )}
+              </section>
+            </>
+          )}
+        </>
+      )}
+      {modal && (
+        <ActivityModalFeedback.Provider value={{ error, busy }}>
+          {modal}
+        </ActivityModalFeedback.Provider>
+      )}
+    </ModuleShell>
   );
 }

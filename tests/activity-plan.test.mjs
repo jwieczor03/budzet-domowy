@@ -367,3 +367,46 @@ test("link filmu musi wskazywać konkretny film YouTube", () => {
     "https://youtube.com.evil.example/watch?v=dQw4w9WgXcQ";
   assert.equal(planSchema.safeParse(p).success, false);
 });
+
+test("zaakceptowanie starszej sugestii nie cofa nowszego celu", () => {
+  const importedPlan = structuredClone(plan);
+  const first = importedPlan.activities[0];
+  const later = { ...first, id: "nowszy-trening", date: importedPlan.end };
+  importedPlan.activities.push(later);
+  const exercise = importedPlan.workouts[0].exercises[0];
+  const apply = (state, action) =>
+    applyActivityAction(state, action, importedPlan.start);
+  let state = apply(emptyActivity(), {
+    type: "importPlan",
+    plan: importedPlan,
+  });
+  for (const [activityId, rating] of [
+    [first.id, 3],
+    [later.id, 4],
+  ]) {
+    state = apply(state, {
+      type: "exerciseResult",
+      activityId,
+      exerciseId: exercise.id,
+      sets: exercise.sets,
+      reps: exercise.reps,
+      weight: exercise.weight,
+      rating,
+    });
+    state = apply(state, { type: "complete", activityId });
+  }
+  const decision = { type: "suggestionDecision", exerciseId: exercise.id };
+  state = apply(state, { ...decision, activityId: later.id, apply: true });
+  const targets = structuredClone(state.exerciseTargets);
+  assert.throws(
+    () => apply(state, { ...decision, activityId: first.id, apply: true }),
+    /Nowsza sesja ma już zatwierdzony cel/,
+  );
+  const kept = apply(state, {
+    ...decision,
+    activityId: first.id,
+    apply: false,
+  });
+  assert.deepEqual(kept.exerciseTargets, targets);
+  assert.equal(kept.sessions[0].results[0].decision, "kept");
+});

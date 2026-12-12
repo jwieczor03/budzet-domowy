@@ -1,4 +1,5 @@
 import { partSchema, combinePart } from "./activity-parts.mjs";
+import { planForDate, revisionForPlan } from "./activity-plan-revisions.mjs";
 import { backupSchema } from "./activity-backup.mjs";
 import { isUnambiguousWarsaw } from "./warsaw-time.mjs";
 import {
@@ -138,75 +139,110 @@ export const emptyActivity = () => ({
   scheduleHistory: [],
   plans: [],
 });
+function storePlan(state, plan, today, kind) {
+  state.plans ??= [];
+  const prior = state.plans.find((item) => item.id === plan.id);
+  if (prior) {
+    if (
+      revisionForPlan(state, prior).kind !== kind ||
+      JSON.stringify(prior) !== JSON.stringify(plan)
+    )
+      throw new Error(
+        "Identyfikator planu został już użyty dla innych danych.",
+      );
+    return false;
+  }
+
+  const from = plan.start > today ? plan.start : today;
+  if (kind !== "activity-diet") {
+    const protectedIds = new Set(
+      (state.sessions ?? []).map((session) => session.activityId),
+    );
+    const canUpdate = (entry) =>
+      entry.date >= from &&
+      entry.date <= plan.end &&
+      !protectedIds.has(entry.id);
+    if (kind === "activity-workouts") {
+      const workouts = new Map(
+        plan.workouts.map((workout) => [workout.id, workout]),
+      );
+      state.entries = state.entries.map((entry) => {
+        if (
+          !canUpdate(entry) ||
+          (entry.type !== "gym" && entry.type !== "home")
+        )
+          return entry;
+        if (workouts.get(entry.workoutId)?.type !== entry.type)
+          throw new Error(
+            `Brak pasującego treningu ${entry.workoutId ?? ""} dla dnia ${entry.date}.`,
+          );
+        return { ...entry, planId: plan.id };
+      });
+    } else {
+      const retained = state.entries.filter((entry) => !canUpdate(entry));
+      const retainedDays = new Set(retained.map((entry) => entry.date));
+      const retainedIds = new Set(retained.map((entry) => entry.id));
+      const incoming = plan.activities.filter(
+        (entry) => entry.date >= from && !retainedDays.has(entry.date),
+      );
+      if (incoming.some((entry) => retainedIds.has(entry.id)))
+        throw new Error(
+          "Identyfikator aktywności jest już używany w historii.",
+        );
+      const replaced = state.entries.filter(canUpdate);
+      if (from <= plan.end) {
+        state.scheduleHistory.push({
+          archivedAt: new Date().toISOString(),
+          entries: replaced,
+        });
+      }
+      state.entries = [
+        ...retained,
+        ...incoming.map((entry) => ({ ...entry, planId: plan.id })),
+      ];
+    }
+  }
+
+  state.plans.push(plan);
+  state.planRevisions = { ...state.planRevisions, [plan.id]: { from, kind } };
+  return true;
+}
+
+function workoutForEntry(state, entry) {
+  const plan = entry.planId
+    ? state.plans?.find((item) => item.id === entry.planId)
+    : planForDate(state, entry.date, "workouts");
+  return plan?.workouts.find((workout) => workout.id === entry.workoutId);
+}
+
 export function applyActivityAction(state, value, today) {
   const input = action.parse(value);
   const next = structuredClone(state);
   if (input.type === "importPart") {
-    const existing = (state.parts ?? []).find(
-      (p) => p.kind === input.part.kind && p.id === input.part.id,
+    const part = input.part;
+    const existing = (next.parts ?? []).find(
+      (item) => item.kind === part.kind && item.id === part.id,
     );
     if (existing) {
-      if (JSON.stringify(existing) !== JSON.stringify(input.part))
+      if (JSON.stringify(existing) !== JSON.stringify(part))
         throw new Error(
           "Identyfikator pliku został już użyty dla innych danych.",
         );
-      return structuredClone(state);
+      return next;
     }
-    const combined = applyActivityAction(
-      state,
-      { type: "importPlan", plan: combinePart(state, input.part) },
-      today,
-    );
-    combined.parts ??= [];
-    combined.parts.push(input.part);
-    return combined;
-  }
-  if (input.type === "restoreBackup") {
+    const plan = combinePart(state, part);
+    if (storePlan(next, plan, today, part.kind)) {
+      next.parts ??= [];
+      next.parts.push(part);
+    } else {
+      throw new Error("Identyfikator planu jest już zajęty przez inny import.");
+    }
+  } else if (input.type === "restoreBackup") {
     const restored = structuredClone(input.backup.state);
     restored.updatedAt = new Date().toISOString();
     return restored;
   } else if (input.type === "importPlan") {
-    next.plans ??= [];
-    const prior = next.plans.find((p) => p.id === input.plan.id);
-    if (prior) {
-      if (JSON.stringify(prior) !== JSON.stringify(input.plan))
-        throw new Error(
-          "Identyfikator planu został już użyty dla innych danych.",
-        );
-      return next;
-    }
-    const protectedIds = new Set(
-      (next.sessions ?? []).map((session) => session.activityId),
-    );
-    const retained = next.entries.filter(
-      (e) =>
-        e.date < today ||
-        e.date < input.plan.start ||
-        e.date > input.plan.end ||
-        protectedIds.has(e.id),
-    );
-    const retainedDays = new Set(retained.map((e) => e.date));
-    const retainedIds = new Set(retained.map((e) => e.id));
-    const incoming = input.plan.activities.filter(
-      (e) => e.date >= today && !retainedDays.has(e.date),
-    );
-    if (incoming.some((e) => retainedIds.has(e.id)))
-      throw new Error("Identyfikator aktywności jest już używany w historii.");
-    next.scheduleHistory.push({
-      archivedAt: new Date().toISOString(),
-      entries: next.entries.filter(
-        (e) =>
-          e.date >= today &&
-          e.date >= input.plan.start &&
-          e.date <= input.plan.end &&
-          !protectedIds.has(e.id),
-      ),
-    });
-    next.entries = [
-      ...retained,
-      ...incoming.map((e) => ({ ...e, planId: input.plan.id })),
-    ];
-    next.plans.push(input.plan);
+    if (!storePlan(next, input.plan, today, "activity-plan")) return next;
   } else if (input.type === "importSchedule") {
     const dates = new Set(),
       ids = new Set();
@@ -305,6 +341,14 @@ export function applyActivityAction(state, value, today) {
       result.decision
     )
       throw new Error("Brak oczekującej sugestii.");
+    if (
+      input.apply &&
+      (next.exerciseTargets?.[input.exerciseId]?.afterDate ?? "") > session.date
+    ) {
+      throw new Error(
+        "Nowsza sesja ma już zatwierdzony cel dla tego ćwiczenia.",
+      );
+    }
     result.decision = input.apply ? "applied" : "kept";
     if (input.apply) {
       next.exerciseTargets ??= {};
@@ -361,14 +405,7 @@ export function applyActivityAction(state, value, today) {
         !session.plan &&
         (activity.type === "gym" || activity.type === "home")
       ) {
-        const source = activity.planId
-          ? (next.plans ?? []).find((p) => p.id === activity.planId)
-          : [...(next.plans ?? [])]
-              .reverse()
-              .find((p) => p.workouts.some((w) => w.id === activity.workoutId));
-        const workout = source?.workouts.find(
-          (w) => w.id === activity.workoutId,
-        );
+        const workout = workoutForEntry(next, activity);
         if (!workout) throw new Error("Nie znaleziono planu treningu.");
         session.plan = {
           ...structuredClone(workout),
@@ -390,13 +427,7 @@ export function applyActivityAction(state, value, today) {
       session.status = "completed";
       session.completedAt = new Date().toISOString();
     } else {
-      const plan = activity.planId
-        ? (next.plans ?? []).find((p) => p.id === activity.planId)
-        : [...(next.plans ?? [])]
-            .reverse()
-            .find((p) => p.workouts.some((w) => w.id === activity.workoutId));
-      const workout =
-        session.plan ?? plan?.workouts.find((w) => w.id === activity.workoutId);
+      const workout = session.plan ?? workoutForEntry(next, activity);
       if (!workout?.exercises.some((e) => e.id === input.exerciseId))
         throw new Error("Nie znaleziono ćwiczenia w planie.");
       if (activity.type === "gym" && input.rating === undefined)

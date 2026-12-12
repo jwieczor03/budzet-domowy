@@ -45,6 +45,22 @@ const state = z
         .strict(),
     ),
     plans: z.array(planSchema),
+    planRevisions: z
+      .record(
+        z.string(),
+        z
+          .object({
+            from: date,
+            kind: z.enum([
+              "activity-plan",
+              "activity-schedule",
+              "activity-workouts",
+              "activity-diet",
+            ]),
+          })
+          .strict(),
+      )
+      .optional(),
     parts: z.array(partSchema).optional(),
     sessions: z.array(session).optional(),
     measurements: z
@@ -122,6 +138,16 @@ const state = z
     unique(s.parts ?? [], (x) => `${x.kind}:${x.id}`, "parts");
     unique(s.illness, (x) => x, "illness");
     const plansById = new Map(s.plans.map((p) => [p.id, p]));
+    for (const [planId, revision] of Object.entries(s.planRevisions ?? {})) {
+      const plan = plansById.get(planId);
+      if (!plan || plan.start > revision.from) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["planRevisions", planId],
+          message: "Brak planu lub niepoprawna data wejścia w życie.",
+        });
+      }
+    }
     s.entries.forEach((entry, index) => {
       if (entry.planId) {
         const plan = plansById.get(entry.planId);

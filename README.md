@@ -58,3 +58,5 @@ Bez wymaganej konfiguracji uwierzytelnienia dostęp produkcyjny jest zamknięty.
 Repozytorium zawiera kod, migracje i testy. Lokalne bazy, eksporty, zrzuty ekranu oraz sekrety nie są częścią repozytorium. Pełną kopię danych można pobrać z aplikacji; kopie zawierają prywatne informacje finansowe i należy je przechowywać poza publicznym repozytorium.
 
 - [Bezpieczeństwo](SECURITY.md)
+- [Zatwierdzony wygląd aplikacji i ustalenia UI/UX](docs/plan-ui-ux.md)
+- [Interaktywny prototyp zatwierdzonego wyglądu](docs/prototyp-ui.html)
