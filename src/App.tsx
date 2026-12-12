@@ -1,4 +1,5 @@
 import StartView from "./StartView";
+import { ModuleNavigation } from "./ModuleShell";
 import PatrykView from "./PatrykView";
 import {
   PatrykIncomeForm,
@@ -17,6 +18,7 @@ import { prettyDate, periodLabel } from "./format";
 import type { Dialog } from "./dialogs";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  ArrowLeft,
   ArrowRight,
   CheckCheck,
   ChevronLeft,
@@ -378,19 +380,16 @@ export default function App() {
           </span>
         </a>
         <p className="sidebar-kicker">TWOJE PIENIĄDZE, PO SWOJEMU</p>
-        <nav aria-label="Główna nawigacja">
+        <ModuleNavigation module="budget" />
+        <p className="sidebar-section-title" id="budget-nav-title">
+          Budżet
+        </p>
+        <nav aria-labelledby="budget-nav-title">
           {mainNav.map(({ id, label, icon: Icon }) => (
             <a
               key={id}
               href={`?view=${id}&period=${period}`}
-              className={
-                page === id ||
-                (id === "budget" && personalPages.includes(page)) ||
-                (id === "home" && homePages.includes(page)) ||
-                (id === "patryk" && patrykPages.includes(page))
-                  ? "active"
-                  : ""
-              }
+              className="module-nav-link"
               aria-current={
                 page === id
                   ? "page"
@@ -405,7 +404,7 @@ export default function App() {
                 navigate(id);
               }}
             >
-              <Icon size={19} aria-hidden="true" />
+              <Icon size={20} aria-hidden="true" />
               <span>{label}</span>
               {id === "budget" && late.length > 0 && (
                 <span
@@ -437,7 +436,13 @@ export default function App() {
       </aside>
       <main id="main" className="main">
         <div className="topbar">
-          <span className="topbar-label">MÓJ DOMOWY PLAN</span>
+          <div className="topbar-start">
+            <a className="button secondary budget-home-link" href="/">
+              <ArrowLeft size={17} aria-hidden="true" />
+              Home
+            </a>
+            <span className="topbar-label">MÓJ DOMOWY PLAN</span>
+          </div>
           <div className="topbar-actions">
             <span className="save-status" role="status">
               {busy ? (

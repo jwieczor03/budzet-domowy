@@ -12,11 +12,8 @@ const budget =
   module === "budget" ||
   (module !== "activity" && (params.has("view") || params.has("period")));
 const activity = module === "activity";
-const theme = budget ? "#163c3b" : "#101114";
+document.documentElement.classList.toggle("budget-theme", budget);
 document.documentElement.classList.toggle("module-theme", !budget);
-document
-  .querySelector('meta[name="theme-color"]')
-  ?.setAttribute("content", theme);
 document.title = budget
   ? "Budżet — plan miesiąca"
   : activity

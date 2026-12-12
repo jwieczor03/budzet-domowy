@@ -17,6 +17,38 @@ export const modules = {
   smart: { label: "Smart Home", icon: Lightbulb, href: null },
 } as const;
 
+export function ModuleNavigation({
+  module,
+}: {
+  module: "home" | "activity" | "budget";
+}) {
+  return (
+    <nav className="module-nav" aria-label="Moduły">
+      {Object.entries(modules).map(([id, { label, icon: Icon, href }]) =>
+        href ? (
+          <a
+            className="module-nav-link"
+            key={id}
+            href={href}
+            aria-current={id === module ? "page" : undefined}
+          >
+            <Icon size={20} aria-hidden="true" /> {label}
+          </a>
+        ) : (
+          <span
+            className="module-nav-link module-unavailable"
+            key={id}
+            title="W przygotowaniu"
+          >
+            <Icon size={20} aria-hidden="true" /> {label}
+            <span className="module-sr-only"> — w przygotowaniu</span>
+          </span>
+        ),
+      )}
+    </nav>
+  );
+}
+
 export function ModuleShell({
   module,
   navigation,
@@ -41,29 +73,7 @@ export function ModuleShell({
           </span>
           Moja przestrzeń
         </div>
-        <nav className="module-nav" aria-label="Moduły">
-          {Object.entries(modules).map(([id, { label, icon: Icon, href }]) =>
-            href ? (
-              <a
-                className="module-nav-link"
-                key={id}
-                href={href}
-                aria-current={id === module ? "page" : undefined}
-              >
-                <Icon size={20} aria-hidden="true" /> {label}
-              </a>
-            ) : (
-              <span
-                className="module-nav-link module-unavailable"
-                key={id}
-                title="W przygotowaniu"
-              >
-                <Icon size={20} aria-hidden="true" /> {label}
-                <span className="module-sr-only"> — w przygotowaniu</span>
-              </span>
-            ),
-          )}
-        </nav>
+        <ModuleNavigation module={module} />
         {navigation && (
           <nav
             className="module-nav module-nav-sections"

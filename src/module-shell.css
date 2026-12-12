@@ -95,7 +95,7 @@ html.module-theme {
 }
 
 .module-shell .module-quiet,
-.module-shell .module-nav-link {
+.module-nav-link {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -104,7 +104,7 @@ html.module-theme {
   border: 0;
   border-radius: 10px;
   background: transparent;
-  color: var(--panel-text);
+  color: var(--panel-text, var(--primary));
   text-align: left;
   text-decoration: none;
   font-size: 0.9rem;
@@ -116,18 +116,19 @@ html.module-theme {
   font-weight: 650;
 }
 
-.module-shell :is(a, button).module-nav-link:hover,
+:is(a, button).module-nav-link:hover,
 .module-shell .module-quiet:hover,
 .module-shell .module-quiet[aria-current] {
-  background: var(--panel-raised);
+  background: var(--panel-raised, var(--raised));
 }
 
-.module-shell .module-nav-link[aria-current] {
+.module-nav-link[aria-current] {
   background: #292c35;
   font-weight: 700;
 }
 
-.module-shell :is(.module-nav-link, .module-quiet)[aria-current] svg {
+.module-nav-link[aria-current] svg,
+.module-shell .module-quiet[aria-current] svg {
   color: var(--module-accent);
 }
 
@@ -136,8 +137,8 @@ html.module-theme {
   flex: none;
 }
 
-.module-shell .module-unavailable {
-  color: var(--panel-muted);
+.module-unavailable {
+  color: var(--panel-muted, var(--muted));
 }
 
 .module-content {
