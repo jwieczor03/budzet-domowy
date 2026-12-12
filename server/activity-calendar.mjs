@@ -34,6 +34,28 @@ function localDateTime(value) {
     throw new Error("Niepoprawna data lub godzina.");
   return value.replaceAll("-", "").replace(":", "") + "00";
 }
+
+function eventTiming(event) {
+  if (event.date !== undefined) {
+    const date = localDateTime(`${event.date}T00:00`).slice(0, 8);
+    return [`DTSTART;VALUE=DATE:${date}`];
+  }
+  const start = localDateTime(event.start);
+  const startLine = `DTSTART;TZID=Europe/Warsaw:${start}`;
+  if (event.duration === undefined) {
+    const end = localDateTime(event.end);
+    if (end <= start) throw new Error("Koniec musi następować po początku.");
+    return [startLine, `DTEND;TZID=Europe/Warsaw:${end}`];
+  }
+  if (
+    !Number.isInteger(event.duration) ||
+    event.duration < 1 ||
+    event.duration > 1440
+  )
+    throw new Error("Niepoprawny czas trwania.");
+  return [startLine, `DURATION:PT${event.duration}M`];
+}
+
 export function renderCalendar(input) {
   if (!Array.isArray(input.events)) throw new Error("Brak listy wydarzeń.");
   const ids = new Set();
@@ -75,17 +97,7 @@ export function renderCalendar(input) {
       event.title.length > 200
     )
       throw new Error("Niepoprawne wydarzenie.");
-    const start = localDateTime(event.start);
-    const end = event.duration === undefined ? localDateTime(event.end) : null;
-    if (end && end <= start)
-      throw new Error("Koniec musi następować po początku.");
-    if (
-      event.duration !== undefined &&
-      (!Number.isInteger(event.duration) ||
-        event.duration < 1 ||
-        event.duration > 1440)
-    )
-      throw new Error("Niepoprawny czas trwania.");
+    const timing = eventTiming(event);
     if (!Number.isInteger(event.sequence) || event.sequence < 0)
       throw new Error("Wymagana nieujemna wersja wydarzenia.");
     const stamp = new Date(input.updatedAt);
@@ -101,33 +113,33 @@ export function renderCalendar(input) {
       `DTSTAMP:${utc}`,
       `LAST-MODIFIED:${utc}`,
       `SEQUENCE:${event.sequence}`,
-      `DTSTART;TZID=Europe/Warsaw:${start}`,
-      event.duration === undefined
-        ? `DTEND;TZID=Europe/Warsaw:${end}`
-        : `DURATION:PT${event.duration}M`,
+      ...timing,
       `SUMMARY:${escapeText(event.title)}`,
     );
     if (event.daily) lines.push("RRULE:FREQ=DAILY");
-    lines.push(
-      "BEGIN:VALARM",
-      "ACTION:DISPLAY",
-      `DESCRIPTION:${escapeText(event.title)}`,
-      `TRIGGER:${event.kind === "activity" ? "-PT15M" : "-PT0M"}`,
-      "END:VALARM",
-      "END:VEVENT",
-    );
+    if (event.date === undefined) {
+      lines.push(
+        "BEGIN:VALARM",
+        "ACTION:DISPLAY",
+        `DESCRIPTION:${escapeText(event.title)}`,
+        `TRIGGER:${event.kind === "activity" ? "-PT15M" : "-PT0M"}`,
+        "END:VALARM",
+      );
+    }
+    lines.push("END:VEVENT");
   }
   lines.push("END:VCALENDAR");
   return lines.map(fold).join("\r\n") + "\r\n";
 }
 
-function activityEvent(entry, sequence) {
+function activityEvent(entry, sequence, allDay = false) {
   return {
     id: `activity-${entry.id}`,
     kind: "activity",
     title: entry.title,
-    start: `${entry.date}T${entry.time}`,
-    duration: entry.duration,
+    ...(allDay
+      ? { date: entry.date }
+      : { start: `${entry.date}T${entry.time}`, duration: entry.duration }),
     sequence,
   };
 }
@@ -135,7 +147,7 @@ function activityEvent(entry, sequence) {
 export function calendarForEntries(entries, updatedAt, sequence) {
   return renderCalendar({
     updatedAt,
-    events: entries.map((entry) => activityEvent(entry, sequence)),
+    events: entries.map((entry) => activityEvent(entry, sequence, true)),
   });
 }
 

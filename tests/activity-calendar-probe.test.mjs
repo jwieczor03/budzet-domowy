@@ -11,7 +11,7 @@ const event = {
   sequence: 0,
 };
 const input = { updatedAt: "2026-12-12T12:00:00Z", events: [event] };
-test("Eksport pojedynczej aktywności zawiera tylko wybrane wydarzenie", () => {
+test("Eksport pojedynczej aktywności tworzy wydarzenie całodniowe bez alarmu", () => {
   const result = calendarForEntries(
     [
       {
@@ -29,11 +29,12 @@ test("Eksport pojedynczej aktywności zawiera tylko wybrane wydarzenie", () => {
   assert.match(result, /UID:activity-trening@aktywnosc-proba\.local/);
   assert.match(
     result,
-    /SEQUENCE:3\r\nDTSTART;TZID=Europe\/Warsaw:20270329T183000/,
+    /SEQUENCE:3\r\nDTSTART;VALUE=DATE:20270329\r\nSUMMARY:Siłownia\\, A/,
   );
-  assert.match(result, /DURATION:PT45M\r\nSUMMARY:Siłownia\\, A/);
-  assert.match(result, /TRIGGER:-PT15M/);
-  assert.doesNotMatch(result, /RRULE:FREQ=DAILY/);
+  assert.doesNotMatch(
+    result,
+    /DTSTART;TZID=|DURATION:|BEGIN:VALARM|RRULE:FREQ=DAILY/,
+  );
 });
 test("Eksport planu mieści 30 oddzielnych terminów w jednym kalendarzu", () => {
   const entries = Array.from({ length: 30 }, (_, index) => ({
@@ -46,11 +47,14 @@ test("Eksport planu mieści 30 oddzielnych terminów w jednym kalendarzu", () =>
   const calendar = calendarForEntries(entries, input.updatedAt, 3);
   assert.equal(calendar.match(/BEGIN:VCALENDAR\r\n/g)?.length, 1);
   assert.equal(calendar.match(/BEGIN:VEVENT\r\n/g)?.length, 30);
-  assert.equal(calendar.match(/TRIGGER:-PT15M\r\n/g)?.length, 30);
-  assert.match(calendar, /DTSTART;TZID=Europe\/Warsaw:20270401T183000/);
-  assert.match(calendar, /DTSTART;TZID=Europe\/Warsaw:20270430T071500/);
+  assert.equal(calendar.match(/DTSTART;VALUE=DATE:/g)?.length, 30);
+  assert.match(calendar, /DTSTART;VALUE=DATE:20270401\r\n/);
+  assert.match(calendar, /DTSTART;VALUE=DATE:20270430\r\n/);
   assert.match(calendar, /UID:activity-trening-30@aktywnosc-proba\.local/);
-  assert.doesNotMatch(calendar, /RRULE:FREQ=DAILY/);
+  assert.doesNotMatch(
+    calendar,
+    /DTSTART;TZID=|DURATION:|BEGIN:VALARM|RRULE:FREQ=DAILY/,
+  );
 });
 test("Próba zachowuje lokalną godzinę i alarm przed aktywnością", () => {
   const result = renderCalendar(input);
