@@ -30,6 +30,7 @@ import { partSchema } from "../server/activity-parts.mjs";
 import { planForDate } from "../server/activity-plan-revisions.mjs";
 import { effectiveExercise, targetForDate } from "../server/activity-rules.mjs";
 import { applyActivityAction } from "../server/activity.mjs";
+import { calendarForEntries } from "../server/activity-calendar.mjs";
 import { exportAnalysis } from "../server/activity-export.mjs";
 import {
   backupSchema,
@@ -316,7 +317,7 @@ function SwapForm({
         </div>
       )}
       <p className="act-minor">
-        Zmiany w Kalendarzu Apple mogą pojawić się z opóźnieniem.
+        Jeśli dodano wydarzenie do kalendarza, zaktualizuj w nim termin ręcznie.
       </p>
       <button
         className="act-primary"
@@ -509,7 +510,6 @@ export default function ActivityApp() {
       return {};
     }
   });
-  const [calendarUrl, setCalendarUrl] = useState("");
   const [stepsUrl, setStepsUrl] = useState("");
   const [pendingCount, setPendingCount] = useState(0);
   const [syncing, setSyncing] = useState(false);
@@ -710,6 +710,51 @@ export default function ActivityApp() {
   const dayTitle = sick
     ? "Dzień choroby"
     : (entry?.title ?? (plan ? "Dzień odpoczynku" : "Brak planu"));
+  const currentDate = today();
+  const planCalendarEntries =
+    section === "plan" && state
+      ? state.entries.filter(
+          (item) => item.date >= currentDate && !state.illness.includes(item.date),
+        )
+      : [];
+  function downloadCalendar(entries: Entry[], filename: string, message: string) {
+    try {
+      const calendar = calendarForEntries(
+        entries,
+        new Date().toISOString(),
+        snapshot?.revision ?? 0,
+      );
+      const url = URL.createObjectURL(
+        new Blob([calendar], { type: "text/calendar;charset=utf-8" }),
+      );
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      setError("");
+      setStatus(message);
+    } catch (error) {
+      setError((error as Error).message);
+    }
+  }
+  const addToCalendar = entry && !sick && (
+    <button
+      type="button"
+      className="act-secondary"
+      onClick={() =>
+        downloadCalendar(
+          [entry],
+          `aktywnosc-${entry.date}.ics`,
+          "Otwórz plik .ics, aby dodać wydarzenie do kalendarza.",
+        )
+      }
+    >
+      <CalendarDays size={17} aria-hidden="true" /> Dodaj do kalendarza
+    </button>
+  );
   const navigation = sections.map(([id, label, Icon]) => (
     <button
       className="module-nav-link"
@@ -1326,6 +1371,7 @@ export default function ActivityApp() {
                       : "Otwórz plan"}
                   <ArrowRight size={17} aria-hidden="true" />
                 </button>
+                {addToCalendar}
               </section>
               <div className="act-stack">
                 <section className="act-card">
@@ -1420,15 +1466,11 @@ export default function ActivityApp() {
                   </button>
                 </section>
                 <section className="act-card">
-                  <h2>Przypomnienia</h2>
+                  <h2>Godziny suplementów</h2>
                   <p>
                     Kreatyna: {state.supplements?.creatine ?? "nie ustawiono"} ·
                     Białko: {state.supplements?.protein ?? "nie ustawiono"}
                   </p>
-                  <small>
-                    Przypomnienia wysyła Kalendarz Apple po skonfigurowaniu
-                    subskrypcji.
-                  </small>
                 </section>
               </div>
             </div>
@@ -1454,6 +1496,22 @@ export default function ActivityApp() {
                       item.status === "completed",
                   ).length ?? 0}
                 </span>
+                {planCalendarEntries.length > 0 && (
+                  <button
+                    type="button"
+                    className="act-secondary"
+                    onClick={() =>
+                      downloadCalendar(
+                        planCalendarEntries,
+                        `plan-aktywnosci-od-${currentDate}.ics`,
+                        "Otwórz plik .ics i wybierz „Dodaj wszystkie”, aby zaimportować plan.",
+                      )
+                    }
+                  >
+                    <CalendarDays size={17} aria-hidden="true" /> Dodaj plan od
+                    dziś do kalendarza ({planCalendarEntries.length})
+                  </button>
+                )}
               </div>
               <div className="act-split">
                 <section className="act-card">
@@ -1566,6 +1624,7 @@ export default function ActivityApp() {
                           : "Otwórz aktywność"}
                       </button>
                     )}
+                    {addToCalendar}
                     {entry && !session && !sick && (
                       <button
                         type="button"
@@ -2489,12 +2548,7 @@ export default function ActivityApp() {
                 )}
               </section>
               <section className="act-card">
-                <h2>Apple Calendar</h2>
-                <p>
-                  Próba przypomnień i odświeżania wymaga sprawdzenia na iPhonie.
-                  Udostępnienie planu nie potwierdza przypomnień. Apple może
-                  odświeżać kalendarz z opóźnieniem.
-                </p>
+                <h2>Godziny suplementów</h2>
                 <form
                   key={JSON.stringify(state.supplements)}
                   onSubmit={async (e) => {
@@ -2525,45 +2579,6 @@ export default function ActivityApp() {
                   </label>
                   <button disabled={busy}>Zapisz godziny</button>
                 </form>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      if (
-                        !window.confirm(
-                          "Nowy adres unieważni poprzednią subskrypcję. Utworzyć nowy?",
-                        )
-                      )
-                        return;
-                      const r = await fetch("/api/activity/calendar-key", {
-                        method: "POST",
-                        headers: { "X-Activity-Request": "1" },
-                      });
-                      const data = await r.json();
-                      if (!r.ok) throw Error(data.error);
-                      setCalendarUrl(data.url);
-                    } catch (e) {
-                      setError((e as Error).message);
-                    }
-                  }}
-                >
-                  Utwórz prywatny adres kalendarza
-                </button>
-                {calendarUrl && (
-                  <>
-                    <p>
-                      Nowy adres unieważnił poprzedni. Zachowaj go w tajemnicy;
-                      każdy posiadacz może odczytać kalendarz.
-                    </p>
-                    <label>
-                      Adres subskrypcji
-                      <input readOnly value={calendarUrl} />
-                    </label>
-                    <a href={calendarUrl.replace(/^https:/, "webcal:")}>
-                      Otwórz subskrypcję
-                    </a>
-                  </>
-                )}
               </section>
             </>
           )}

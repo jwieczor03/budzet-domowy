@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { renderCalendar } from "../scripts/aktywnosc/calendar-probe.mjs";
+import { calendarForEntries } from "../server/activity-calendar.mjs";
 const event = {
   id: "trening",
   kind: "activity",
@@ -10,6 +11,47 @@ const event = {
   sequence: 0,
 };
 const input = { updatedAt: "2026-12-12T12:00:00Z", events: [event] };
+test("Eksport pojedynczej aktywności zawiera tylko wybrane wydarzenie", () => {
+  const result = calendarForEntries(
+    [
+      {
+        id: "trening",
+        title: "Siłownia, A",
+        date: "2027-03-29",
+        time: "18:30",
+        duration: 45,
+      },
+    ],
+    input.updatedAt,
+    3,
+  );
+  assert.equal(result.match(/BEGIN:VEVENT\r\n/g)?.length, 1);
+  assert.match(result, /UID:activity-trening@aktywnosc-proba\.local/);
+  assert.match(
+    result,
+    /SEQUENCE:3\r\nDTSTART;TZID=Europe\/Warsaw:20270329T183000/,
+  );
+  assert.match(result, /DURATION:PT45M\r\nSUMMARY:Siłownia\\, A/);
+  assert.match(result, /TRIGGER:-PT15M/);
+  assert.doesNotMatch(result, /RRULE:FREQ=DAILY/);
+});
+test("Eksport planu mieści 30 oddzielnych terminów w jednym kalendarzu", () => {
+  const entries = Array.from({ length: 30 }, (_, index) => ({
+    id: `trening-${index + 1}`,
+    title: `Trening ${index + 1}`,
+    date: `2027-04-${String(index + 1).padStart(2, "0")}`,
+    time: index % 2 === 0 ? "18:30" : "07:15",
+    duration: 45,
+  }));
+  const calendar = calendarForEntries(entries, input.updatedAt, 3);
+  assert.equal(calendar.match(/BEGIN:VCALENDAR\r\n/g)?.length, 1);
+  assert.equal(calendar.match(/BEGIN:VEVENT\r\n/g)?.length, 30);
+  assert.equal(calendar.match(/TRIGGER:-PT15M\r\n/g)?.length, 30);
+  assert.match(calendar, /DTSTART;TZID=Europe\/Warsaw:20270401T183000/);
+  assert.match(calendar, /DTSTART;TZID=Europe\/Warsaw:20270430T071500/);
+  assert.match(calendar, /UID:activity-trening-30@aktywnosc-proba\.local/);
+  assert.doesNotMatch(calendar, /RRULE:FREQ=DAILY/);
+});
 test("Próba zachowuje lokalną godzinę i alarm przed aktywnością", () => {
   const result = renderCalendar(input);
   assert.match(result, /DTSTART;TZID=Europe\/Warsaw:20270327T180000/);

@@ -121,20 +121,28 @@ export function renderCalendar(input) {
   return lines.map(fold).join("\r\n") + "\r\n";
 }
 
+function activityEvent(entry, sequence) {
+  return {
+    id: `activity-${entry.id}`,
+    kind: "activity",
+    title: entry.title,
+    start: `${entry.date}T${entry.time}`,
+    duration: entry.duration,
+    sequence,
+  };
+}
+
+export function calendarForEntries(entries, updatedAt, sequence) {
+  return renderCalendar({
+    updatedAt,
+    events: entries.map((entry) => activityEvent(entry, sequence)),
+  });
+}
+
 export function calendarForState(state, updatedAt, sequence) {
   const events = state.entries
     .filter((e) => !state.illness.includes(e.date))
-    .map((e) => {
-      const start = `${e.date}T${e.time}`;
-      return {
-        id: `activity-${e.id}`,
-        kind: "activity",
-        title: e.title,
-        start,
-        duration: e.duration,
-        sequence,
-      };
-    });
+    .map((entry) => activityEvent(entry, sequence));
   for (const [key, title] of [
     ["creatine", "Kreatyna"],
     ["protein", "Białko"],
