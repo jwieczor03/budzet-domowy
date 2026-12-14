@@ -83,15 +83,16 @@ const exercise = z
         e.weight <= e.weightMax),
     "Cel przekracza limit",
   );
-export const workoutSchema = z
+export const workoutSnapshotSchema = z
   .object({
     id,
     name: z.string().min(1).max(200),
     type: z.enum(["gym", "home"]),
     exercises: z.array(exercise).min(1).max(100),
   })
-  .strict()
-  .superRefine((workout, ctx) => {
+  .strict();
+export const workoutSchema = workoutSnapshotSchema.superRefine(
+  (workout, ctx) => {
     if (workout.type === "gym")
       workout.exercises.forEach((exercise, i) => {
         if (
@@ -108,7 +109,8 @@ export const workoutSchema = z
               "Trening na siłowni wymaga parametrów progresji i limitów.",
           });
       });
-  });
+  },
+);
 export const recipeSchema = z
   .object({
     id,

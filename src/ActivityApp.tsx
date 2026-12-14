@@ -15,6 +15,7 @@ import {
   Info,
   Moon,
   Plus,
+  Star,
   X,
 } from "lucide-react";
 import "./activity.css";
@@ -28,7 +29,7 @@ import {
 import { planSchema } from "../server/activity-plan.mjs";
 import { partSchema } from "../server/activity-parts.mjs";
 import { planForDate } from "../server/activity-plan-revisions.mjs";
-import { effectiveExercise, targetForDate } from "../server/activity-rules.mjs";
+import { gymExerciseForDate } from "../server/activity-rules.mjs";
 import { applyActivityAction } from "../server/activity.mjs";
 import { calendarForEntries } from "../server/activity-calendar.mjs";
 import { exportAnalysis } from "../server/activity-export.mjs";
@@ -87,6 +88,7 @@ type Result = {
   savedAt: string;
   suggestion?: { kind: string; value: number; reason: string } | null;
   decision?: string;
+  suggestionWeek?: string;
 };
 type Session = {
   activityId: string;
@@ -95,6 +97,7 @@ type Session = {
   results: Result[];
   plan?: { exercises: Exercise[] };
   distance?: number;
+  cardio?: { minutes: number; distance: number };
 };
 type Data = {
   entries: Entry[];
@@ -690,12 +693,15 @@ export default function ActivityApp() {
   const entry = state?.entries.find((e) => e.date === selected);
   const plan = state && planForDate(state, selected, "schedule");
   const session = state?.sessions?.find((s) => s.activityId === entry?.id);
-  const workout =
-    session?.plan ??
-    (entry?.planId
+  const plannedWorkout = (
+    entry?.planId
       ? state?.plans.find((p) => p.id === entry.planId)
       : state && planForDate(state, selected, "workouts")
-    )?.workouts.find((w) => w.id === entry?.workoutId);
+  )?.workouts.find((w) => w.id === entry?.workoutId);
+  const workout = session?.plan ?? plannedWorkout;
+  const cardioInstruction = workout?.exercises
+    .at(-1)
+    ?.instruction.match(/(?:^|\s)(Po treningu\s+\d+\s+min\b[^\n]*)/i)?.[1];
   const sick = state?.illness.includes(selected);
   const selectedMonday = shiftDate(
     selected,
@@ -714,10 +720,15 @@ export default function ActivityApp() {
   const planCalendarEntries =
     section === "plan" && state
       ? state.entries.filter(
-          (item) => item.date >= currentDate && !state.illness.includes(item.date),
+          (item) =>
+            item.date >= currentDate && !state.illness.includes(item.date),
         )
       : [];
-  function downloadCalendar(entries: Entry[], filename: string, message: string) {
+  function downloadCalendar(
+    entries: Entry[],
+    filename: string,
+    message: string,
+  ) {
     try {
       const calendar = calendarForEntries(
         entries,
@@ -912,22 +923,21 @@ export default function ActivityApp() {
       draft = {};
     }
     const prior = session?.results.find((r) => r.exerciseId === ex.id);
-    const hasNewerTarget =
-      (state?.exerciseTargets?.[ex.id]?.afterDate ?? "") > selected;
-    const target = session?.plan
-      ? ex
-      : effectiveExercise(
-          ex,
-          entry?.type === "gym"
-            ? targetForDate(state?.exerciseTargets?.[ex.id], selected)
-            : undefined,
-        );
+    const gym = entry?.type === "gym";
+    const plannedExercise = plannedWorkout?.exercises.find(
+      (e) => e.id === ex.id,
+    );
+    const progression =
+      gym && state && !prior && session?.status !== "completed"
+        ? gymExerciseForDate(state, plannedExercise ?? ex, selected)
+        : null;
+    const target = session?.plan ? ex : (progression?.target ?? ex);
+    const proposal = progression?.proposal;
     const last = [...(state?.sessions ?? [])]
       .filter((s) => s.activityId !== entry?.id && s.date < selected)
       .sort((a, b) => b.date.localeCompare(a.date))
       .flatMap((s) => s.results)
       .find((r) => r.exerciseId === ex.id);
-    const gym = entry?.type === "gym";
     async function saveResult(form: HTMLFormElement) {
       if (!form.checkValidity()) return;
       const fields = new FormData(form);
@@ -963,24 +973,28 @@ export default function ActivityApp() {
         className="act-exercise"
         key={`${entry?.id}-${ex.id}`}
         onChange={(event) => {
+          const form = event.currentTarget;
           try {
             localStorage.setItem(
               draftKey,
-              JSON.stringify(
-                Object.fromEntries(new FormData(event.currentTarget)),
-              ),
+              JSON.stringify(Object.fromEntries(new FormData(form))),
             );
           } catch {
             setError("Nie udało się zapisać szkicu na urządzeniu.");
           }
+          if (
+            event.target instanceof HTMLInputElement &&
+            event.target.name === "rating"
+          )
+            void saveResult(form);
         }}
         onBlur={(event) => {
           if (
-            event.target instanceof HTMLInputElement ||
-            event.target instanceof HTMLSelectElement
+            event.target instanceof HTMLInputElement &&
+            event.target.name !== "rating" &&
+            localStorage.getItem(draftKey)
           )
-            if (localStorage.getItem(draftKey))
-              void saveResult(event.currentTarget);
+            void saveResult(event.currentTarget);
         }}
         onSubmit={(event) => {
           event.preventDefault();
@@ -1071,46 +1085,63 @@ export default function ActivityApp() {
               defaultValue={draft.reps ?? prior?.reps ?? ""}
             />
           </label>
-          {ex.weight !== null && (
+          {(gym || ex.weight !== null) && (
             <label>
-              <span className="act-label-full">Ciężar (kg)</span>
+              <span className="act-label-full">
+                {ex.dumbbell ? "Hantel (kg/szt.)" : "Ciężar (kg)"}
+              </span>
               <span className="act-label-compact" aria-hidden="true">
-                Ciężar
+                {ex.dumbbell ? "kg/szt." : "kg"}
               </span>
               <input
                 name="weight"
-                aria-label={`Ciężar w kg: ${ex.name}`}
+                aria-label={`Ciężar w kg${ex.dumbbell ? " na jedną sztukę" : ""}: ${ex.name}`}
                 inputMode="decimal"
                 pattern="[0-9]+([.,][0-9]+)?"
-                required
+                required={ex.weight !== null && !gym}
                 placeholder="–"
                 defaultValue={draft.weight ?? prior?.weight ?? ""}
               />
             </label>
           )}
           {gym && (
-            <label>
-              Trudność
-              <select
-                name="rating"
-                aria-label={`Trudność: ${ex.name}`}
-                required
-                defaultValue={draft.rating ?? prior?.rating ?? ""}
-              >
-                <option value="">–</option>
+            <fieldset
+              className="act-rating"
+              aria-label={`Ocena trudności: ${ex.name}`}
+            >
+              <legend>Ocena trudności</legend>
+              <div className="act-rating-stars">
                 {[
                   "Nie dałem rady",
                   "Ciężko",
                   "W sam raz",
                   "Łatwo",
                   "Bardzo łatwo",
-                ].map((item, index) => (
-                  <option value={index + 1} key={item}>
-                    {index + 1} – {item}
-                  </option>
-                ))}
-              </select>
-            </label>
+                ].map((description, index) => {
+                  const value = index + 1;
+                  const label = `${value}/5 – ${description}`;
+                  return (
+                    <label
+                      className="act-rating-star"
+                      key={value}
+                      title={label}
+                    >
+                      <input
+                        type="radio"
+                        name="rating"
+                        value={value}
+                        aria-label={label}
+                        defaultChecked={
+                          Number(draft.rating ?? prior?.rating) === value
+                        }
+                        required
+                      />
+                      <Star size={23} aria-hidden="true" />
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
           )}
         </div>
         {prior && (
@@ -1120,56 +1151,41 @@ export default function ActivityApp() {
             {prior.rating ? ` · ${prior.rating}/5` : ""}
           </small>
         )}
-        {prior?.suggestion && (
+        {proposal && (
           <div className="act-suggestion">
-            {prior.suggestion.kind !== "limit" && (
-              <>
-                <small>Propozycja na kolejny trening</small>
-                <strong>
-                  {prior.suggestion.kind === "weight"
-                    ? `Ciężar ${target.weight ?? 0} → ${prior.suggestion.value} kg`
-                    : `Powtórzenia ${target.reps} → ${prior.suggestion.value}`}
-                </strong>
-              </>
+            <small>
+              Sugestia na ten tydzień · wynik z {progression.source?.date}
+            </small>
+            {proposal.kind !== "limit" && proposal.value !== undefined && (
+              <strong>
+                {proposal.kind === "weight"
+                  ? `Ciężar ${progression.target.weight} → ${proposal.value} kg`
+                  : `Powtórzenia ${progression.target.reps} → ${proposal.value}`}
+              </strong>
             )}
-            <p>{prior.suggestion.reason}</p>
-            {prior.decision && (
-              <p>
-                {prior.decision === "applied"
-                  ? "Ustawiono cel na kolejny trening."
-                  : "Pozostawiono dotychczasowy cel."}
-              </p>
+            <p>{proposal.reason}</p>
+            {proposal.kind === "weight" && proposal.value === undefined && (
+              <p>Wybierz najbliższy dostępny ciężar i wpisz go w polu kg.</p>
             )}
-            {!prior.decision && prior.suggestion.kind !== "limit" && (
+            {proposal.kind !== "limit" && proposal.value !== undefined && (
               <div>
-                {hasNewerTarget && <p>Nowszy cel został już zatwierdzony.</p>}
-                <button
-                  type="button"
-                  disabled={hasNewerTarget || busy}
-                  onClick={() =>
-                    save({
-                      type: "suggestionDecision",
-                      activityId: entry!.id,
-                      exerciseId: ex.id,
-                      apply: true,
-                    })
-                  }
-                >
-                  Zastosuj
-                </button>{" "}
-                <button
-                  type="button"
-                  onClick={() =>
-                    save({
-                      type: "suggestionDecision",
-                      activityId: entry!.id,
-                      exerciseId: ex.id,
-                      apply: false,
-                    })
-                  }
-                >
-                  Zostaw
-                </button>
+                {[true, false].map((apply) => (
+                  <button
+                    key={String(apply)}
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      save({
+                        type: "suggestionDecision",
+                        activityId: entry!.id,
+                        exerciseId: ex.id,
+                        apply,
+                      })
+                    }
+                  >
+                    {apply ? "Zastosuj" : "Zostaw"}
+                  </button>
+                ))}
               </div>
             )}
           </div>
@@ -1815,18 +1831,111 @@ export default function ActivityApp() {
                       )}
                     </section>
                   )}
-                  {session?.status !== "completed" &&
-                    (workout?.exercises.length ?? 0) > 0 && (
-                      <section className="act-card act-training">
-                        <h2>Ćwiczenia</h2>
-                        <p className="act-minor">
-                          Wynik zapisuje się po opuszczeniu pola, gdy uzupełnisz
-                          wszystkie wartości.
-                        </p>
-                        {workout?.exercises.map(exerciseForm)}
-                      </section>
+                  {workout && session?.status !== "completed" && (
+                    <section className="act-card act-training">
+                      <h2>Ćwiczenia</h2>
+                      <p className="act-minor">
+                        {entry.type === "gym"
+                          ? "Podaj serie, powtórzenia i ciężar, a potem wybierz od 1 do 5 gwiazdek."
+                          : "Wynik zapisuje się po opuszczeniu wypełnionego pola."}
+                      </p>
+                      {workout.exercises.map(exerciseForm)}
+                    </section>
+                  )}
+                  {session?.status === "completed" &&
+                    entry.type === "gym" &&
+                    session.results.some((r) => !r.suggestionWeek) && (
+                      <details className="act-card act-training" key={entry.id}>
+                        <summary>Uzupełnij zapisane ćwiczenia</summary>
+                        {workout?.exercises
+                          .filter((ex) =>
+                            session.results.some(
+                              (r) =>
+                                r.exerciseId === ex.id && !r.suggestionWeek,
+                            ),
+                          )
+                          .map(exerciseForm)}
+                      </details>
                     )}
-                  {session?.status !== "completed" && (
+                  {entry.type === "gym" &&
+                    (workout || session?.status === "completed") && (
+                      <form
+                        className="act-card"
+                        key={entry.id}
+                        onSubmit={async (event) => {
+                          event.preventDefault();
+                          const form = event.currentTarget;
+                          const fields = new FormData(form);
+                          const minutes = number(fields.get("minutes"));
+                          const distance = number(fields.get("cardioDistance"));
+                          const submitter = (event.nativeEvent as SubmitEvent)
+                            .submitter;
+                          const finish =
+                            submitter?.getAttribute("value") === "complete";
+                          const cardio =
+                            minutes !== null && distance !== null
+                              ? { minutes, distance }
+                              : undefined;
+                          if (
+                            !cardio &&
+                            (!finish || minutes !== null || distance !== null)
+                          ) {
+                            setError("Podaj czas i dystans cardio.");
+                            return;
+                          }
+                          if (
+                            (await save({
+                              type: finish ? "complete" : "cardioResult",
+                              activityId: entry.id,
+                              ...(cardio ? { cardio } : {}),
+                            })) &&
+                            finish
+                          ) {
+                            setStatus("Trening został ukończony.");
+                          }
+                        }}
+                      >
+                        <h2>Cardio na koniec</h2>
+                        {cardioInstruction && <p>{cardioInstruction}</p>}
+                        <div className="act-fields">
+                          <label>
+                            Czas (min)
+                            <input
+                              name="minutes"
+                              inputMode="decimal"
+                              pattern="[0-9]+([.,][0-9]+)?"
+                              defaultValue={session?.cardio?.minutes}
+                            />
+                          </label>
+                          <label>
+                            Dystans (km)
+                            <input
+                              name="cardioDistance"
+                              inputMode="decimal"
+                              pattern="[0-9]+([.,][0-9]+)?"
+                              defaultValue={session?.cardio?.distance}
+                            />
+                          </label>
+                        </div>
+                        <div className="act-training-actions">
+                          <button type="submit" disabled={busy}>
+                            Zapisz cardio
+                          </button>
+                          {session?.status !== "completed" && (
+                            <button
+                              className="act-primary"
+                              type="submit"
+                              value="complete"
+                              disabled={busy}
+                            >
+                              <Check size={18} aria-hidden="true" /> Zakończ
+                              trening
+                            </button>
+                          )}
+                        </div>
+                      </form>
+                    )}
+                  {entry.type !== "gym" && session?.status !== "completed" && (
                     <form
                       className="act-card"
                       onSubmit={async (e) => {
@@ -1891,54 +2000,12 @@ export default function ActivityApp() {
                       {s.distance !== undefined && (
                         <p>Dystans: {s.distance} km</p>
                       )}
-                      {s.results
-                        .filter(
-                          (r) =>
-                            r.suggestion &&
-                            !r.decision &&
-                            r.suggestion.kind !== "limit",
-                        )
-                        .map((r) => (
-                          <div key={r.exerciseId}>
-                            <p>
-                              {r.suggestion?.reason} Propozycja:{" "}
-                              {r.suggestion?.value}
-                            </p>
-                            {(state.exerciseTargets?.[r.exerciseId]
-                              ?.afterDate ?? "") > s.date && (
-                              <p>Nowszy cel został już zatwierdzony.</p>
-                            )}
-                            <button
-                              disabled={
-                                busy ||
-                                (state.exerciseTargets?.[r.exerciseId]
-                                  ?.afterDate ?? "") > s.date
-                              }
-                              onClick={() =>
-                                save({
-                                  type: "suggestionDecision",
-                                  activityId: s.activityId,
-                                  exerciseId: r.exerciseId,
-                                  apply: true,
-                                })
-                              }
-                            >
-                              Zastosuj
-                            </button>{" "}
-                            <button
-                              onClick={() =>
-                                save({
-                                  type: "suggestionDecision",
-                                  activityId: s.activityId,
-                                  exerciseId: r.exerciseId,
-                                  apply: false,
-                                })
-                              }
-                            >
-                              Zostaw
-                            </button>
-                          </div>
-                        ))}
+                      {s.cardio && (
+                        <p>
+                          Cardio: {s.cardio.minutes} min · {s.cardio.distance}{" "}
+                          km
+                        </p>
+                      )}
                     </details>
                   ))}
               </section>

@@ -28,10 +28,11 @@ Osobisty moduł realizacji importowanego planu ruchu oraz jadłospisu. Główne 
 - Jeden wspólny zapis dla całego ćwiczenia, np. 3 serie × 12 powtórzeń × 15 kg. Brak rozpisywania poszczególnych serii. Ciężar hantli dotyczy jednej sztuki; oznaczenie przy polu.
 - Użytkownik wpisuje wynik i jedną ocenę trudności. Gdy nie wykonał założeń, zapisuje ocenę 1; aplikacja nie dopisuje fikcyjnych wyników poszczególnych serii.
 - Skala: 1 — nie dałem rady; 2 — ciężko; 3 — w sam raz; 4 — łatwo; 5 — bardzo łatwo.
-- Ocena 1: po pierwszym razie bez zmiany. Dwie kolejne oceny 1 dla tego samego ćwiczenia uruchamiają sugestię zmniejszenia ciężaru.
-- Oceny 2–3: sugestia zwiększenia powtórzeń. Oceny 4–5: sugestia zwiększenia ciężaru.
-- Skok ciężaru, skok powtórzeń i limity są parametrami planu dla konkretnego ćwiczenia. Nigdy nie zwiększamy automatycznie. Przy osiągniętym limicie powtórzeń pozostawiamy cel i pokazujemy informację zamiast przekraczać limit.
-- Sugestia ma uzasadnienie oraz akcje Zastosuj / Zostaw. Zastosowanie ustawia cel kolejnego wykonania; nie zmienia historii. Sugestie nie powstają z pominiętych ćwiczeń.
+- Ocena 1 daje sugestię obniżenia ciężaru, oceny 2–3 utrzymują wynik, ocena 4 daje sugestię zwiększenia liczby powtórzeń, a ocena 5 daje sugestię zwiększenia ciężaru.
+- Sugestia pojawia się przy tym samym ćwiczeniu od następnego tygodnia (poniedziałek–niedziela). Bazą jest ostatni zapis tego ćwiczenia sprzed bieżącego tygodnia treningowego, także z innego zestawu. Pominięte ćwiczenia nie tworzą sugestii.
+- Skoki i limity z planu mają pierwszeństwo. Bez skoku ciężaru aplikacja proponuje kierunek zmiany i pozwala wpisać faktycznie wybrany ciężar. Po osiągnięciu limitu aplikacja pokazuje informację.
+- Sugestie liczbowe mają akcje Zastosuj / Zostaw. Zastosowanie ustawia cel ćwiczenia. Pole ciężaru jest dostępne także wtedy, gdy plan pozostawia jego dobór użytkownikowi.
+- Po ćwiczeniach siłowych można zapisać czas cardio w minutach i dystans w kilometrach. Zapis cardio jest opcjonalny i dostępny także po zakończeniu treningu.
 - Zakończ trening zamyka sesję także z pominiętymi ćwiczeniami. Pominięte ćwiczenia nie otrzymują oceny 1.
 - Opcjonalny obrazek i film YouTube per ćwiczenie. Film w modalu, bez automatycznego odtwarzania; zawsze dostępny link Otwórz w YouTube, także gdy osadzanie blokuje autor filmu.
 - Zapis treningu odporny na chwilowy brak internetu: lokalny zapis roboczy i jawny stan oczekiwania na synchronizację. To rozszerzenie obecnej aplikacji, która nie ma jeszcze trybu offline.

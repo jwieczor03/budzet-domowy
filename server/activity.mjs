@@ -1,12 +1,8 @@
 import { partSchema, combinePart } from "./activity-parts.mjs";
 import { planForDate, revisionForPlan } from "./activity-plan-revisions.mjs";
-import { backupSchema } from "./activity-backup.mjs";
+import { backupSchema, cardioResultSchema } from "./activity-backup.mjs";
 import { isUnambiguousWarsaw } from "./warsaw-time.mjs";
-import {
-  suggestion,
-  effectiveExercise,
-  targetForDate,
-} from "./activity-rules.mjs";
+import { gymExerciseForDate, weekStart } from "./activity-rules.mjs";
 import { planSchema, youtubeSchema } from "./activity-plan.mjs";
 import { z } from "zod";
 
@@ -119,6 +115,14 @@ const action = z.discriminatedUnion("type", [
       type: z.literal("complete"),
       activityId: id,
       distance: z.number().positive().max(500).optional(),
+      cardio: cardioResultSchema.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("cardioResult"),
+      activityId: id,
+      cardio: cardioResultSchema,
     })
     .strict(),
   z
@@ -329,39 +333,43 @@ export function applyActivityAction(state, value, today) {
       JSON.stringify([input.week, input.ingredientId, input.unit])
     ] = input.checked;
   } else if (input.type === "suggestionDecision") {
-    const session = (next.sessions ?? []).find(
+    const activity = next.entries.find((e) => e.id === input.activityId);
+    const session = next.sessions?.find(
       (s) => s.activityId === input.activityId,
     );
-    const result = session?.results.find(
-      (r) => r.exerciseId === input.exerciseId,
+    if (
+      activity?.type !== "gym" ||
+      next.illness.includes(activity.date) ||
+      session?.status === "completed" ||
+      session?.results.some((r) => r.exerciseId === input.exerciseId)
+    ) {
+      throw new Error("Sugestia dotyczy ćwiczenia przed zapisaniem wyniku.");
+    }
+    const workout = workoutForEntry(next, activity) ?? session?.plan;
+    const exercise = workout?.exercises.find((e) => e.id === input.exerciseId);
+    if (!exercise) throw new Error("Nie znaleziono ćwiczenia w planie.");
+    const { source, proposal } = gymExerciseForDate(
+      next,
+      exercise,
+      activity.date,
     );
     if (
-      !result?.suggestion ||
-      result.suggestion.kind === "limit" ||
-      result.decision
+      !source ||
+      !proposal ||
+      proposal.kind === "limit" ||
+      proposal.value === undefined
     )
       throw new Error("Brak oczekującej sugestii.");
-    if (
-      input.apply &&
-      (next.exerciseTargets?.[input.exerciseId]?.afterDate ?? "") > session.date
-    ) {
-      throw new Error(
-        "Nowsza sesja ma już zatwierdzony cel dla tego ćwiczenia.",
+
+    source.result.suggestionWeek = weekStart(activity.date);
+    source.result.suggestion = { ...proposal, value: proposal.value };
+    source.result.decision = input.apply ? "applied" : "kept";
+    if (session?.plan) {
+      session.plan.exercises = session.plan.exercises.map((e) =>
+        e.id === exercise.id
+          ? gymExerciseForDate(next, exercise, activity.date).target
+          : e,
       );
-    }
-    result.decision = input.apply ? "applied" : "kept";
-    if (input.apply) {
-      next.exerciseTargets ??= {};
-      const current = session.plan?.exercises.find(
-        (e) => e.id === input.exerciseId,
-      );
-      if (!current) throw new Error("Brak zapisanego celu ćwiczenia.");
-      next.exerciseTargets[input.exerciseId] = {
-        reps: current.reps,
-        ...(current.weight === null ? {} : { weight: current.weight }),
-        [result.suggestion.kind]: result.suggestion.value,
-        afterDate: session.date,
-      };
     }
   } else if (input.type === "measurement") {
     next.measurements ??= [];
@@ -382,12 +390,25 @@ export function applyActivityAction(state, value, today) {
       receivedAt: new Date().toISOString(),
       source: "Apple Health",
     };
-  } else if (input.type === "complete" || input.type === "exerciseResult") {
+  } else if (
+    ["complete", "exerciseResult", "cardioResult"].includes(input.type)
+  ) {
     next.sessions ??= [];
     const activity = next.entries.find((e) => e.id === input.activityId);
     if (!activity || next.illness.includes(activity.date))
       throw new Error("Nie znaleziono aktywnej aktywności.");
     let session = next.sessions.find((s) => s.activityId === input.activityId);
+    const workout = session?.plan ?? workoutForEntry(next, activity);
+    const existing = session?.results.find(
+      (r) => r.exerciseId === input.exerciseId,
+    );
+    if (
+      session?.status === "completed" &&
+      input.type !== "cardioResult" &&
+      !(input.type === "exerciseResult" && activity.type === "gym" && existing)
+    ) {
+      throw new Error("Trening został już zakończony.");
+    }
     if (!session) {
       session = {
         activityId: activity.id,
@@ -398,27 +419,26 @@ export function applyActivityAction(state, value, today) {
       };
       next.sessions.push(session);
     }
-    if (session.status === "completed")
-      throw new Error("Trening został już zakończony.");
+    if (
+      !session.plan &&
+      (activity.type === "gym" || activity.type === "home")
+    ) {
+      if (!workout) throw new Error("Nie znaleziono planu treningu.");
+      session.plan = {
+        ...structuredClone(workout),
+        exercises: workout.exercises.map((exercise) =>
+          activity.type === "gym"
+            ? gymExerciseForDate(next, exercise, activity.date).target
+            : structuredClone(exercise),
+        ),
+      };
+    }
+    if (input.cardio !== undefined) {
+      if (activity.type !== "gym")
+        throw new Error("Cardio zapiszesz przy treningu na siłowni.");
+      session.cardio = input.cardio;
+    }
     if (input.type === "complete") {
-      if (
-        !session.plan &&
-        (activity.type === "gym" || activity.type === "home")
-      ) {
-        const workout = workoutForEntry(next, activity);
-        if (!workout) throw new Error("Nie znaleziono planu treningu.");
-        session.plan = {
-          ...structuredClone(workout),
-          exercises: workout.exercises.map((e) =>
-            effectiveExercise(
-              structuredClone(e),
-              activity.type === "gym"
-                ? targetForDate(next.exerciseTargets?.[e.id], activity.date)
-                : undefined,
-            ),
-          ),
-        };
-      }
       if (activity.type === "walk" && input.distance === undefined)
         throw new Error("Podaj dystans spaceru.");
       if (activity.type !== "walk" && input.distance !== undefined)
@@ -426,46 +446,19 @@ export function applyActivityAction(state, value, today) {
       session.distance = input.distance;
       session.status = "completed";
       session.completedAt = new Date().toISOString();
-    } else {
-      const workout = session.plan ?? workoutForEntry(next, activity);
+    } else if (input.type === "exerciseResult") {
       if (!workout?.exercises.some((e) => e.id === input.exerciseId))
         throw new Error("Nie znaleziono ćwiczenia w planie.");
+      if (existing?.suggestionWeek)
+        throw new Error("Wynik został już wykorzystany w decyzji o progresji.");
       if (activity.type === "gym" && input.rating === undefined)
         throw new Error("Podaj ocenę ćwiczenia.");
       if (activity.type !== "gym" && input.rating !== undefined)
         throw new Error("Ocena dotyczy tylko siłowni.");
-      session.plan ??= {
-        ...structuredClone(workout),
-        exercises: workout.exercises.map((e) => ({
-          ...effectiveExercise(
-            structuredClone(e),
-            activity.type === "gym"
-              ? targetForDate(next.exerciseTargets?.[e.id], activity.date)
-              : undefined,
-          ),
-        })),
-      };
       session.results = session.results.filter(
         (r) => r.exerciseId !== input.exerciseId,
       );
-      const exercise = session.plan.exercises.find(
-        (e) => e.id === input.exerciseId,
-      );
-      const previous = [...(next.sessions ?? [])]
-        .filter(
-          (s) => s.activityId !== input.activityId && s.date < activity.date,
-        )
-        .sort((a, b) => b.date.localeCompare(a.date))
-        .flatMap((s) =>
-          s.results.filter(
-            (r) => r.exerciseId === input.exerciseId && r.rating !== undefined,
-          ),
-        )[0];
-      const target = exercise;
       session.results.push({
-        ...(activity.type === "gym"
-          ? { suggestion: suggestion(input, previous, target) }
-          : {}),
         exerciseId: input.exerciseId,
         sets: input.sets,
         reps: input.reps,

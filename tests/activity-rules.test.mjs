@@ -10,17 +10,25 @@ const target = {
   weightStep: 2.5,
 };
 test("reguły progresji respektują oceny i limity", () => {
-  assert.equal(suggestion({ rating: 1 }, null, target), null);
-  assert.equal(suggestion({ rating: 1 }, { rating: 1 }, target).value, 17.5);
-  assert.equal(suggestion({ rating: 2 }, null, target).value, 14);
+  assert.equal(suggestion({ rating: 1 }, target).value, 17.5);
+  assert.equal(suggestion({ rating: 2 }, target), null);
+  assert.equal(suggestion({ rating: 3 }, target), null);
+  assert.equal(suggestion({ rating: 4 }, target).value, 14);
   assert.equal(
-    suggestion({ rating: 3 }, null, { ...target, reps: 15 }).kind,
+    suggestion({ rating: 4 }, { ...target, reps: 15 }).kind,
     "limit",
   );
-  assert.equal(suggestion({ rating: 4 }, null, target).value, 22.5);
+  assert.equal(suggestion({ rating: 5 }, target).value, 22.5);
   assert.equal(
-    suggestion({ rating: 5 }, null, { ...target, weight: 25 }).kind,
+    suggestion({ rating: 5 }, { ...target, weight: 25 }).kind,
     "limit",
+  );
+  assert.deepEqual(
+    suggestion({ rating: 5 }, { ...target, weightStep: undefined }),
+    {
+      kind: "weight",
+      reason: "Ocena 5. Zwiększ ciężar.",
+    },
   );
 });
 test("zakupy sumują wyłącznie identyczny składnik i jednostkę", () => {

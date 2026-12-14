@@ -441,7 +441,7 @@
 
 .act-exercise-fields {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.3fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: end;
   gap: 6px;
   min-width: 0;
@@ -457,8 +457,57 @@
   display: none;
 }
 
-.act-exercise-fields :is(input, select) {
+.act-exercise-fields input {
   padding-inline: 6px;
+}
+
+.act-rating {
+  grid-column: 1 / -1;
+  min-width: 0;
+  margin: 4px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.act-rating legend {
+  padding: 0;
+  color: var(--panel-muted);
+  font-size: 0.83rem;
+  font-weight: 620;
+}
+
+.act-rating-stars {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  max-width: 250px;
+}
+
+.act-root .act-rating-star {
+  position: relative;
+  min-height: 44px;
+  margin: 0;
+  place-items: center;
+  cursor: pointer;
+}
+
+.act-root .act-rating-star input {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.act-rating-star:has(input:focus-visible) {
+  outline: 2px solid var(--module-accent);
+  outline-offset: -2px;
+  border-radius: 8px;
+}
+
+.act-rating-star:has(input:checked, ~ .act-rating-star input:checked) svg {
+  color: #ffc96b;
+  fill: currentColor;
 }
 
 .act-suggestion {
@@ -469,6 +518,13 @@
   border-radius: 12px;
   background: #33291f;
   grid-column: 1 / -1;
+}
+
+.act-suggestion > div,
+.act-training-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .act-exercise-image {
@@ -602,12 +658,6 @@
 
   .act-feature > .act-primary {
     width: 100%;
-  }
-}
-
-@media (width <= 350px) {
-  .act-exercise-fields {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

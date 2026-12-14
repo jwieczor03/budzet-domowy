@@ -1,15 +1,6 @@
 // Pure rules shared by the activity API and tests.
-export function suggestion(result, previous, target) {
-  if (!result || result.rating == null) return null;
-  if (result.rating === 1) {
-    if (previous?.rating !== 1 || target.weight == null) return null;
-    return {
-      kind: "weight",
-      value: Math.max(0, target.weight - target.weightStep),
-      reason: "Dwie kolejne oceny 1 dla tego ćwiczenia.",
-    };
-  }
-  if (result.rating <= 3) {
+export function suggestion(result, target) {
+  if (result.rating === 4) {
     if (target.reps >= target.repsMax)
       return {
         kind: "limit",
@@ -19,19 +10,33 @@ export function suggestion(result, previous, target) {
     return {
       kind: "reps",
       value: Math.min(target.repsMax, target.reps + target.repsStep),
-      reason: "Ocena 2 lub 3: propozycja zwiększenia powtórzeń.",
+      reason: "Ocena 4. Zwiększ liczbę powtórzeń.",
     };
   }
-  if (target.weight == null) return null;
-  const value = Math.min(target.weightMax, target.weight + target.weightStep);
-  return value === target.weight
-    ? { kind: "limit", value, reason: "Osiągnięto limit ciężaru." }
-    : {
-        kind: "weight",
-        value,
-        reason: "Ocena 4 lub 5: propozycja zwiększenia ciężaru.",
-      };
+  if (result.rating !== 1 && result.rating !== 5) return null;
+  const increase = result.rating === 5;
+  if (!increase && target.weight === 0) return null;
+  const reason = increase
+    ? "Ocena 5. Zwiększ ciężar."
+    : "Ocena 1. Zmniejsz ciężar.";
+  if (target.weight === null || target.weightStep === undefined)
+    return { kind: "weight", reason };
+  const max = target.weightMax ?? 1000;
+  if (increase && target.weight >= max)
+    return {
+      kind: "limit",
+      value: target.weight,
+      reason: "Osiągnięto limit ciężaru.",
+    };
+  const weight =
+    target.weight + (increase ? target.weightStep : -target.weightStep);
+  return {
+    kind: "weight",
+    value: Math.min(max, Math.max(0, Number(weight.toFixed(8)))),
+    reason,
+  };
 }
+
 export function shoppingList(meals, start, end) {
   const totals = new Map();
   const names = new Map();
@@ -60,16 +65,64 @@ export function shoppingList(meals, start, end) {
 }
 export function effectiveExercise(exercise, override) {
   const next = { ...exercise };
-  if (override?.reps !== undefined && override.reps <= exercise.repsMax)
+  if (
+    override?.reps !== undefined &&
+    override.reps <= (exercise.repsMax ?? 1000)
+  )
     next.reps = override.reps;
   if (
-    exercise.weight !== null &&
     override?.weight !== undefined &&
-    override.weight <= exercise.weightMax
+    override.weight <= (exercise.weightMax ?? 1000)
   )
     next.weight = override.weight;
   return next;
 }
-export function targetForDate(target, date) {
-  return target?.afterDate && date <= target.afterDate ? undefined : target;
+
+export function weekStart(date) {
+  const day = new Date(`${date}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() + 6) % 7));
+  return day.toISOString().slice(0, 10);
+}
+
+/** @param {{ sessions?: { date: string, results: { exerciseId: string, reps: number, weight: number | null, rating?: number, suggestionWeek?: string, decision?: string, suggestion?: { kind: string, value: number } | null }[] }[], exerciseTargets?: Record<string, { weight?: number, reps?: number, afterDate?: string }> }} state */
+export function gymExerciseForDate(state, exercise, date) {
+  const week = weekStart(date);
+  let source;
+  for (const session of state.sessions ?? []) {
+    if (session.date >= week || (source && session.date <= source.date))
+      continue;
+    const result = session.results.find(
+      (r) => r.exerciseId === exercise.id && r.rating !== undefined,
+    );
+    if (result) source = { date: session.date, result };
+  }
+
+  const legacy = state.exerciseTargets?.[exercise.id];
+  if (
+    legacy &&
+    (!legacy.afterDate || legacy.afterDate < week) &&
+    (!source || legacy.afterDate >= source.date)
+  ) {
+    return {
+      target: effectiveExercise(exercise, legacy),
+      source,
+      proposal: null,
+    };
+  }
+  if (!source) return { target: exercise, source, proposal: null };
+
+  const result = source.result;
+  const base = effectiveExercise(exercise, {
+    reps: result.reps,
+    weight: result.weight ?? undefined,
+  });
+  if (result.suggestionWeek && result.suggestionWeek <= week) {
+    const approved = result.suggestion;
+    const target =
+      result.decision === "applied" && approved?.value !== undefined
+        ? effectiveExercise(base, { [approved.kind]: approved.value })
+        : base;
+    return { target, source, proposal: null };
+  }
+  return { target: base, source, proposal: suggestion(result, base) };
 }

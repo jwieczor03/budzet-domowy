@@ -1,3 +1,4 @@
+import { cardioResultSchema } from "./activity-backup.mjs";
 import { z } from "zod";
 import { planSchema } from "./activity-plan.mjs";
 import { effectivePlanRanges } from "./activity-plan-revisions.mjs";
@@ -11,6 +12,7 @@ const exerciseResult = z
     rating: z.number().optional(),
     savedAt: z.string(),
     suggestion: z.unknown().optional(),
+    suggestionWeek: date.optional(),
     decision: z.string().optional(),
   })
   .strict();
@@ -39,6 +41,7 @@ const session = z
     activity: z.unknown(),
     plan: z.unknown().optional(),
     distance: z.number().optional(),
+    cardio: cardioResultSchema.optional(),
     completedAt: z.string().optional(),
   })
   .strict();

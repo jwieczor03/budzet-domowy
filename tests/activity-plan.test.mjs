@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { gymExerciseForDate } from "../server/activity-rules.mjs";
+import { exportActivityBackup } from "../server/activity-backup.mjs";
+import { exportAnalysis } from "../server/activity-export.mjs";
 import { planSchema } from "../server/activity-plan.mjs";
 import { applyActivityAction, emptyActivity } from "../server/activity.mjs";
 const plan = JSON.parse(
@@ -67,52 +70,6 @@ test("zapis sesji zachowuje plan, ocenę i historię po imporcie nowego planu", 
   );
   assert.equal(state.sessions[0].status, "completed");
 });
-test("sugestia wymaga zatwierdzenia i nie zmienia zapisanego wyniku", () => {
-  let state = applyActivityAction(
-    emptyActivity(),
-    { type: "importPlan", plan },
-    "2027-01-01",
-  );
-  state = applyActivityAction(
-    state,
-    {
-      type: "exerciseResult",
-      activityId: "silownia-1",
-      exerciseId: "przysiad",
-      sets: 3,
-      reps: 10,
-      weight: 20,
-      rating: 4,
-    },
-    "2027-01-01",
-  );
-  assert.equal(state.sessions[0].results[0].suggestion.value, 22.5);
-  assert.equal(state.exerciseTargets, undefined);
-  state = applyActivityAction(
-    state,
-    {
-      type: "suggestionDecision",
-      activityId: "silownia-1",
-      exerciseId: "przysiad",
-      apply: true,
-    },
-    "2027-01-01",
-  );
-  assert.equal(state.exerciseTargets.przysiad.weight, 22.5);
-  assert.equal(state.sessions[0].results[0].weight, 20);
-  assert.throws(() =>
-    applyActivityAction(
-      state,
-      {
-        type: "suggestionDecision",
-        activityId: "silownia-1",
-        exerciseId: "przysiad",
-        apply: true,
-      },
-      "2027-01-01",
-    ),
-  );
-});
 test("import odrzuca nieistniejącą i podwójną godzinę zmiany czasu", () => {
   for (const day of ["2027-03-28", "2027-10-31"]) {
     const changed = structuredClone(plan);
@@ -126,57 +83,73 @@ test("import odrzuca nieistniejącą i podwójną godzinę zmiany czasu", () => 
     assert.equal(planSchema.safeParse(changed).success, false);
   }
 });
-test("zatwierdzony cel dotyczy kolejnej sesji i nie zmienia celu bieżącej", () => {
+test("sugestia jest dostępna od poniedziałku i wymaga decyzji na nowym treningu", () => {
   const p = structuredClone(plan);
-  p.activities.push({
-    ...p.activities[0],
-    id: "silownia-2",
-    date: "2027-01-05",
+  const first = p.activities[0];
+  const later = {
+    ...first,
+    id: "silownia-nastepny-tydzien",
+    date: "2027-01-11",
+  };
+  const sameWeek = {
+    ...first,
+    id: "silownia-ten-sam-tydzien",
+    date: "2027-01-10",
+  };
+  p.end = later.date;
+  p.activities.push(sameWeek, later);
+  const exercise = p.workouts[0].exercises[0];
+  const apply = (state, action) =>
+    applyActivityAction(state, action, first.date);
+  let state = apply(emptyActivity(), { type: "importPlan", plan: p });
+  const result = {
+    type: "exerciseResult",
+    exerciseId: exercise.id,
+    sets: 3,
+    reps: 11,
+    weight: 25,
+    rating: 4,
+  };
+  state = apply(state, { ...result, activityId: first.id });
+  const decide = {
+    type: "suggestionDecision",
+    exerciseId: exercise.id,
+    apply: true,
+  };
+  for (const activityId of [first.id, sameWeek.id]) {
+    assert.throws(() => apply(state, { ...decide, activityId }));
+  }
+  assert.equal(
+    gymExerciseForDate(state, exercise, sameWeek.date).proposal,
+    null,
+  );
+  const upcoming = gymExerciseForDate(state, exercise, later.date);
+  assert.equal(upcoming.target.reps, 11);
+  assert.equal(upcoming.target.weight, 25);
+  assert.equal(upcoming.proposal.value, 12);
+  const kept = apply(state, { ...decide, activityId: later.id, apply: false });
+  assert.equal(gymExerciseForDate(kept, exercise, later.date).target.reps, 11);
+  assert.equal(gymExerciseForDate(kept, exercise, later.date).proposal, null);
+
+  state = apply(state, { ...decide, activityId: later.id });
+  assert.throws(() => apply(state, { ...decide, activityId: later.id }));
+  state = apply(state, {
+    ...result,
+    activityId: later.id,
+    reps: 12,
+    rating: 3,
   });
-  let state = applyActivityAction(
-    emptyActivity(),
-    { type: "importPlan", plan: p },
-    "2027-01-01",
+  assert.equal(state.sessions[1].plan.exercises[0].reps, 12);
+  assert.equal(state.sessions[0].plan.exercises[0].reps, 10);
+  assert.equal(state.sessions[0].results[0].reps, 11);
+  assert.equal(
+    gymExerciseForDate(state, exercise, "2027-01-18").proposal,
+    null,
   );
-  state = applyActivityAction(
-    state,
-    {
-      type: "exerciseResult",
-      activityId: "silownia-1",
-      exerciseId: "przysiad",
-      sets: 3,
-      reps: 10,
-      weight: 20,
-      rating: 4,
-    },
-    "2027-01-01",
+  assert.equal(
+    gymExerciseForDate(state, exercise, "2027-01-18").target.reps,
+    12,
   );
-  state = applyActivityAction(
-    state,
-    {
-      type: "suggestionDecision",
-      activityId: "silownia-1",
-      exerciseId: "przysiad",
-      apply: true,
-    },
-    "2027-01-01",
-  );
-  assert.equal(state.sessions[0].plan.exercises[0].weight, 20);
-  state = applyActivityAction(
-    state,
-    {
-      type: "exerciseResult",
-      activityId: "silownia-2",
-      exerciseId: "przysiad",
-      sets: 3,
-      reps: 10,
-      weight: 22.5,
-      rating: 3,
-    },
-    "2027-01-01",
-  );
-  assert.equal(state.sessions[1].plan.exercises[0].weight, 22.5);
-  assert.equal(state.sessions[0].results[0].weight, 20);
 });
 test("zakończenie bez wyników zachowuje plan jako listę pominiętych ćwiczeń", () => {
   let state = applyActivityAction(
@@ -194,8 +167,6 @@ test("zakończenie bez wyników zachowuje plan jako listę pominiętych ćwicze�
   assert.equal(state.sessions[0].status, "completed");
 });
 test("pełna kopia treningu z oceną przechodzi walidację i odtwarza historię", async () => {
-  const { exportActivityBackup } =
-    await import("../server/activity-backup.mjs");
   let state = applyActivityAction(
     emptyActivity(),
     { type: "importPlan", plan },
@@ -237,124 +208,44 @@ test("plan domowy nie wymaga parametrów progresji, a siłownia ich wymaga", () 
   p.activities[0].type = "gym";
   assert.equal(planSchema.safeParse(p).success, false);
 });
-test("zatwierdzona progresja siłowni nie zmienia celu treningu domowego", () => {
+test("trening domowy z tym samym ćwiczeniem nie zmienia podstawy progresji siłowni", () => {
   const p = structuredClone(plan);
-  const home = structuredClone(p.workouts[0]);
+  const first = p.activities[0];
+  const gym = p.workouts[0];
+  const exercise = gym.exercises[0];
+  const home = structuredClone(gym);
   home.id = "dom";
   home.type = "home";
   home.exercises[0].weight = null;
   p.workouts.push(home);
   p.activities.push({
-    ...p.activities[0],
+    ...first,
     id: "dom-1",
     date: "2027-01-05",
     type: "home",
-    workoutId: "dom",
+    workoutId: home.id,
   });
-  let state = applyActivityAction(
-    emptyActivity(),
-    { type: "importPlan", plan: p },
-    "2027-01-01",
-  );
-  state = applyActivityAction(
-    state,
-    {
-      type: "exerciseResult",
-      activityId: "silownia-1",
-      exerciseId: "przysiad",
-      sets: 3,
-      reps: 10,
-      weight: 20,
-      rating: 4,
-    },
-    "2027-01-01",
-  );
-  state = applyActivityAction(
-    state,
-    {
-      type: "suggestionDecision",
-      activityId: "silownia-1",
-      exerciseId: "przysiad",
-      apply: true,
-    },
-    "2027-01-01",
-  );
-  state = applyActivityAction(
-    state,
-    {
-      type: "exerciseResult",
-      activityId: "dom-1",
-      exerciseId: "przysiad",
-      sets: 3,
-      reps: 10,
-      weight: null,
-    },
-    "2027-01-01",
-  );
+  const apply = (state, action) =>
+    applyActivityAction(state, action, first.date);
+  let state = apply(emptyActivity(), { type: "importPlan", plan: p });
+  const result = {
+    type: "exerciseResult",
+    exerciseId: exercise.id,
+    sets: 3,
+    reps: 10,
+  };
+  state = apply(state, {
+    ...result,
+    activityId: first.id,
+    rating: 1,
+    weight: 25,
+  });
+  state = apply(state, { ...result, activityId: "dom-1", weight: null });
   assert.equal(state.sessions[1].plan.exercises[0].weight, null);
-  assert.equal(state.sessions[1].results[0].rating, undefined);
-});
-test("ćwiczenie domowe bez oceny nie przerywa dwóch kolejnych ocen 1 na siłowni", () => {
-  const p = structuredClone(plan);
-  const home = structuredClone(p.workouts[0]);
-  home.id = "dom";
-  home.type = "home";
-  home.exercises[0].weight = null;
-  p.workouts.push(home);
-  p.activities.push(
-    {
-      ...p.activities[0],
-      id: "dom-1",
-      date: "2027-01-05",
-      type: "home",
-      workoutId: "dom",
-    },
-    { ...p.activities[0], id: "silownia-2", date: "2027-01-06" },
+  assert.equal(
+    gymExerciseForDate(state, exercise, "2027-01-11").proposal.value,
+    22.5,
   );
-  let state = applyActivityAction(
-    emptyActivity(),
-    { type: "importPlan", plan: p },
-    "2027-01-01",
-  );
-  state = applyActivityAction(
-    state,
-    {
-      type: "exerciseResult",
-      activityId: "silownia-1",
-      exerciseId: "przysiad",
-      sets: 3,
-      reps: 8,
-      weight: 20,
-      rating: 1,
-    },
-    "2027-01-01",
-  );
-  state = applyActivityAction(
-    state,
-    {
-      type: "exerciseResult",
-      activityId: "dom-1",
-      exerciseId: "przysiad",
-      sets: 3,
-      reps: 10,
-      weight: null,
-    },
-    "2027-01-01",
-  );
-  state = applyActivityAction(
-    state,
-    {
-      type: "exerciseResult",
-      activityId: "silownia-2",
-      exerciseId: "przysiad",
-      sets: 3,
-      reps: 8,
-      weight: 20,
-      rating: 1,
-    },
-    "2027-01-01",
-  );
-  assert.equal(state.sessions[2].results[0].suggestion.value, 17.5);
 });
 test("link filmu musi wskazywać konkretny film YouTube", () => {
   const p = structuredClone(plan);
@@ -368,45 +259,59 @@ test("link filmu musi wskazywać konkretny film YouTube", () => {
   assert.equal(planSchema.safeParse(p).success, false);
 });
 
-test("zaakceptowanie starszej sugestii nie cofa nowszego celu", () => {
-  const importedPlan = structuredClone(plan);
-  const first = importedPlan.activities[0];
-  const later = { ...first, id: "nowszy-trening", date: importedPlan.end };
-  importedPlan.activities.push(later);
-  const exercise = importedPlan.workouts[0].exercises[0];
+test("ciężar i cardio można uzupełnić po zakończeniu treningu z pustym celem ciężaru", () => {
+  const p = structuredClone(plan);
+  const first = p.activities[0];
+  const later = {
+    ...first,
+    id: "silownia-nastepny-tydzien",
+    date: "2027-01-11",
+  };
+  p.end = later.date;
+  p.activities.push(later);
+  const exercise = p.workouts[0].exercises[0];
+  exercise.weight = null;
+  delete exercise.weightStep;
+  delete exercise.weightMax;
   const apply = (state, action) =>
-    applyActivityAction(state, action, importedPlan.start);
-  let state = apply(emptyActivity(), {
-    type: "importPlan",
-    plan: importedPlan,
-  });
-  for (const [activityId, rating] of [
-    [first.id, 3],
-    [later.id, 4],
-  ]) {
-    state = apply(state, {
-      type: "exerciseResult",
-      activityId,
-      exerciseId: exercise.id,
-      sets: exercise.sets,
-      reps: exercise.reps,
-      weight: exercise.weight,
-      rating,
-    });
-    state = apply(state, { type: "complete", activityId });
-  }
-  const decision = { type: "suggestionDecision", exerciseId: exercise.id };
-  state = apply(state, { ...decision, activityId: later.id, apply: true });
-  const targets = structuredClone(state.exerciseTargets);
-  assert.throws(
-    () => apply(state, { ...decision, activityId: first.id, apply: true }),
-    /Nowsza sesja ma już zatwierdzony cel/,
-  );
-  const kept = apply(state, {
-    ...decision,
+    applyActivityAction(state, action, first.date);
+  let state = apply(emptyActivity(), { type: "importPlan", plan: p });
+  const result = {
+    type: "exerciseResult",
     activityId: first.id,
-    apply: false,
+    exerciseId: exercise.id,
+    sets: 3,
+    reps: 12,
+    weight: null,
+    rating: 5,
+  };
+  state = apply(state, result);
+  state = apply(state, { type: "complete", activityId: first.id });
+  state = apply(state, { ...result, weight: 17.5 });
+  const cardio = { minutes: 12, distance: 0.8 };
+  state = apply(state, { type: "cardioResult", activityId: first.id, cardio });
+  assert.equal(state.sessions[0].status, "completed");
+  assert.equal(state.sessions[0].results[0].weight, 17.5);
+  assert.deepEqual(state.sessions[0].cardio, cardio);
+
+  const upcoming = gymExerciseForDate(state, exercise, later.date);
+  assert.equal(upcoming.target.weight, 17.5);
+  assert.equal(upcoming.proposal.kind, "weight");
+  assert.equal(upcoming.proposal.value, undefined);
+  const nextCardio = { minutes: 15, distance: 1.1 };
+  state = apply(state, {
+    type: "complete",
+    activityId: later.id,
+    cardio: nextCardio,
   });
-  assert.deepEqual(kept.exerciseTargets, targets);
-  assert.equal(kept.sessions[0].results[0].decision, "kept");
+  assert.deepEqual(state.sessions[1].cardio, nextCardio);
+  assert.equal(state.sessions[1].plan.exercises[0].weight, 17.5);
+  assert.deepEqual(
+    exportActivityBackup(state).state.sessions[0].cardio,
+    cardio,
+  );
+  assert.deepEqual(
+    exportAnalysis(state, first.date, p.end).actualSessions[1].cardio,
+    nextCardio,
+  );
 });

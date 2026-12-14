@@ -1,8 +1,18 @@
 import { partSchema } from "./activity-parts.mjs";
 import { z } from "zod";
-import { planSchema, workoutSchema, activitySchema } from "./activity-plan.mjs";
+import {
+  planSchema,
+  workoutSnapshotSchema,
+  activitySchema,
+} from "./activity-plan.mjs";
 const date = z.iso.date();
 const entry = activitySchema.extend({ planId: z.string().optional() });
+export const cardioResultSchema = z
+  .object({
+    minutes: z.number().positive().max(1440),
+    distance: z.number().positive().max(500),
+  })
+  .strict();
 const result = z
   .object({
     exerciseId: z.string(),
@@ -20,6 +30,7 @@ const result = z
       .strict()
       .nullable()
       .optional(),
+    suggestionWeek: date.optional(),
     decision: z.enum(["applied", "kept"]).optional(),
   })
   .strict();
@@ -32,7 +43,8 @@ const session = z
     status: z.enum(["started", "completed"]),
     distance: z.number().positive().optional(),
     completedAt: z.iso.datetime().optional(),
-    plan: workoutSchema.optional(),
+    plan: workoutSnapshotSchema.optional(),
+    cardio: cardioResultSchema.optional(),
   })
   .strict();
 const state = z
