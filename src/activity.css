@@ -391,6 +391,14 @@
   border-radius: 8px;
 }
 
+.act-root .act-shopping-group {
+  margin-top: 20px;
+}
+
+.act-root .act-shopping-group h3 {
+  margin: 0 0 4px;
+}
+
 .act-root .act-check-row {
   display: flex;
   align-items: center;

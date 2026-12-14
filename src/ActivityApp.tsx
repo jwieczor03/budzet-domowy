@@ -29,7 +29,15 @@ import {
 import { planSchema } from "../server/activity-plan.mjs";
 import { partSchema } from "../server/activity-parts.mjs";
 import { planForDate } from "../server/activity-plan-revisions.mjs";
-import { gymExerciseForDate } from "../server/activity-rules.mjs";
+import { gymExerciseForDate, shoppingList } from "../server/activity-rules.mjs";
+import {
+  readShoppingQueue,
+  shoppingDepartments,
+  shoppingKey,
+  shoppingStoragePrefix,
+  syncShoppingOperation,
+  type ShoppingAction,
+} from "./activity-shopping";
 import { applyActivityAction } from "../server/activity.mjs";
 import { calendarForEntries } from "../server/activity-calendar.mjs";
 import { exportAnalysis } from "../server/activity-export.mjs";
@@ -518,14 +526,20 @@ export default function ActivityApp() {
   const [syncing, setSyncing] = useState(false);
   const [syncBlocked, setSyncBlocked] = useState(false);
   const [onlineTick, setOnlineTick] = useState(0);
+  const [shoppingPending, setShoppingPending] = useState(() =>
+    readShoppingQueue(localStorage),
+  );
+  const [shoppingSaveError, setShoppingSaveError] = useState("");
+  const shoppingSyncing = useRef(false);
   const [range, setRange] = useState("all");
   const [exportPreset, setExportPreset] = useState("1");
   const [includePreviousResults, setIncludePreviousResults] = useState(false);
-  async function refresh() {
-    const r = await fetch("/api/activity/state");
+  async function refresh(signal?: AbortSignal): Promise<Snapshot> {
+    const r = await fetch("/api/activity/state", { signal });
     const data = await r.json();
     if (!r.ok) throw Error(data.error || "Błąd odczytu");
     setSnapshot(data);
+    return data;
   }
   useEffect(() => {
     const queue = JSON.parse(
@@ -600,6 +614,81 @@ export default function ActivityApp() {
       window.clearInterval(timer);
     };
   }, []);
+  const hasSnapshot = !!snapshot;
+  useEffect(() => {
+    if (
+      !hasSnapshot ||
+      !shoppingPending.size ||
+      shoppingSyncing.current ||
+      pendingCount ||
+      syncing ||
+      busy ||
+      !navigator.onLine
+    )
+      return;
+
+    shoppingSyncing.current = true;
+    const queued = saveQueue.current
+      .then(async () => {
+        const current = latestSnapshot.current;
+        if (!current || syncingRef.current || !navigator.onLine) return;
+        // A training write queued before this one may have just gone offline.
+        if (
+          JSON.parse(localStorage.getItem("activity-pending-v1") ?? "[]").length
+        )
+          return;
+
+        const next = readShoppingQueue(localStorage).entries().next().value;
+        if (!next) {
+          setShoppingPending(new Map());
+          return;
+        }
+        const [key, operation] = next;
+        const storageKey = shoppingStoragePrefix + key;
+        const isCurrent = () =>
+          JSON.parse(localStorage.getItem(storageKey) ?? "null")
+            ?.operationId === operation.operationId;
+
+        writing.current = true;
+        try {
+          const saved = await syncShoppingOperation(
+            operation,
+            current.revision,
+            isCurrent,
+            () => refresh(AbortSignal.timeout(7000)),
+          );
+          if (saved) {
+            setSnapshot(saved);
+            if (isCurrent()) localStorage.removeItem(storageKey);
+          }
+          setShoppingPending(readShoppingQueue(localStorage));
+        } finally {
+          writing.current = false;
+        }
+      })
+      .finally(() => {
+        shoppingSyncing.current = false;
+      });
+    // The local selection stays visible and the reconnect listener or timer retries.
+    saveQueue.current = queued.catch(() => {});
+  }, [hasSnapshot, shoppingPending, onlineTick, pendingCount, syncing, busy]);
+
+  function checkShoppingItem(action: ShoppingAction) {
+    const key = shoppingKey(action.week, action.ingredientId, action.unit);
+    try {
+      localStorage.setItem(
+        shoppingStoragePrefix + key,
+        JSON.stringify({ operationId: crypto.randomUUID(), action }),
+      );
+      setShoppingPending(readShoppingQueue(localStorage));
+      setShoppingSaveError("");
+    } catch {
+      setShoppingSaveError(
+        "Nie udało się zapisać odhaczenia na tym urządzeniu.",
+      );
+    }
+  }
+
   function save(action: Record<string, unknown>) {
     // Blur events from successive rows must use the revision of the last write.
     const queued = saveQueue.current.then(() => write(action));
@@ -783,35 +872,27 @@ export default function ActivityApp() {
   dayObj.setUTCDate(dayObj.getUTCDate() - dayObj.getUTCDay());
   const weekStart = dayObj.toISOString().slice(0, 10);
   let shoppingError = "";
-  const ingredientNames = new Map<string, string>();
-  const shopping = new Map<
-    string,
-    { id: string; unit: string; name: string; amount: number }
-  >();
-  for (let i = 0; i < 7; i++) {
-    const day = new Date(dayObj);
-    day.setUTCDate(day.getUTCDate() + i);
-    const date = day.toISOString().slice(0, 10);
-    const p = state && planForDate(state, date, "diet");
-    for (const meal of p?.meals.filter((m) => m.date === date) ?? []) {
-      const recipe = p?.recipes.find((r) => r.id === meal.recipeId);
-      for (const ingredient of recipe?.ingredients ?? []) {
-        const key = JSON.stringify([ingredient.id, ingredient.unit]);
-        const item = shopping.get(key);
-        if (
-          ingredientNames.has(ingredient.id) &&
-          ingredientNames.get(ingredient.id) !== ingredient.name
-        )
-          shoppingError =
-            "Niespójne nazwy składnika o tym samym identyfikatorze w różnych planach.";
-        ingredientNames.set(ingredient.id, ingredient.name);
-        if (item)
-          item.amount =
-            (Math.round(item.amount * 1000000) +
-              Math.round(ingredient.amount * 1000000)) /
-            1000000;
-        else shopping.set(key, { ...ingredient });
-      }
+  let shopping: ReturnType<typeof shoppingDepartments> = [];
+  if (section === "diet") {
+    const shoppingMeals = Array.from({ length: 7 }, (_, i) => {
+      const date = shiftDate(weekStart, i);
+      const plan = state && planForDate(state, date, "diet");
+      return (plan?.meals.filter((meal) => meal.date === date) ?? []).map(
+        (meal) => ({
+          date,
+          ingredients:
+            plan?.recipes.find((recipe) => recipe.id === meal.recipeId)
+              ?.ingredients ?? [],
+        }),
+      );
+    }).flat();
+    try {
+      shopping = shoppingDepartments(
+        shoppingList(shoppingMeals, weekStart, shiftDate(weekStart, 6)),
+      );
+    } catch {
+      shoppingError =
+        "Niespójne nazwy składnika o tym samym identyfikatorze w różnych planach.";
     }
   }
   function openMeasurement() {
@@ -2149,34 +2230,47 @@ export default function ActivityApp() {
                       <ChevronRight size={20} aria-hidden="true" />
                     </button>
                   </div>
-                  {!shopping.size && <p>Brak produktów na ten tydzień.</p>}
+                  {shoppingPending.size > 0 && (
+                    <p role="status">
+                      Odhaczenia zapisane na urządzeniu. Oczekują na
+                      synchronizację.
+                    </p>
+                  )}
+                  {shoppingSaveError && <p role="alert">{shoppingSaveError}</p>}
+                  {!shopping.length && !shoppingError && (
+                    <p>Brak produktów na ten tydzień.</p>
+                  )}
                   {shoppingError && <p role="alert">{shoppingError}</p>}
-                  {!shoppingError &&
-                    [...shopping.values()].map((item) => (
-                      <label
-                        className="act-check-row"
-                        key={JSON.stringify([item.id, item.unit])}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={
-                            !!state.shopping?.[
-                              JSON.stringify([weekStart, item.id, item.unit])
-                            ]
-                          }
-                          onChange={(e) =>
-                            save({
-                              type: "shopping",
-                              week: weekStart,
-                              ingredientId: item.id,
-                              unit: item.unit,
-                              checked: e.target.checked,
-                            })
-                          }
-                        />
-                        {item.name} · {item.amount} {item.unit}
-                      </label>
-                    ))}
+                  {shopping.map(({ department, items }) => (
+                    <div className="act-shopping-group" key={department}>
+                      <h3>{department}</h3>
+                      {items.map((item) => {
+                        const key = shoppingKey(weekStart, item.id, item.unit);
+                        return (
+                          <label className="act-check-row" key={key}>
+                            <input
+                              type="checkbox"
+                              checked={
+                                shoppingPending.get(key)?.action.checked ??
+                                state.shopping?.[key] ??
+                                false
+                              }
+                              onChange={(e) =>
+                                checkShoppingItem({
+                                  type: "shopping",
+                                  week: weekStart,
+                                  ingredientId: item.id,
+                                  unit: item.unit,
+                                  checked: e.target.checked,
+                                })
+                              }
+                            />
+                            {item.name} · {item.amount} {item.unit}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  ))}
                 </section>
               </div>
             </>
