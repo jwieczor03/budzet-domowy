@@ -8,6 +8,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -2276,8 +2277,15 @@ export default function ActivityApp() {
                     <button disabled={busy}>Zapisz notatkę</button>
                   </form>
                 </div>
-                <section className="act-card">
-                  <h2>Zakupy</h2>
+                <details className="act-card act-shopping">
+                  <summary className="act-shopping-toggle">
+                    <strong>Lista zakupów</strong>
+                    <span aria-hidden="true">
+                      <span className="act-shopping-show">Pokaż</span>
+                      <span className="act-shopping-hide">Ukryj</span>
+                      <ChevronDown size={16} />
+                    </span>
+                  </summary>
 
                   <div className="act-week-controls">
                     <button
@@ -2342,7 +2350,7 @@ export default function ActivityApp() {
                       })}
                     </div>
                   ))}
-                </section>
+                </details>
               </div>
             </>
           )}

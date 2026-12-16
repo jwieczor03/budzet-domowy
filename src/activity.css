@@ -405,6 +405,41 @@
   border-radius: 8px;
 }
 
+.act-root .act-shopping-toggle {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.act-shopping-toggle::-webkit-details-marker {
+  display: none;
+}
+
+.act-shopping-toggle > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--module-accent);
+  font-size: 0.875rem;
+}
+
+.act-shopping-hide,
+.act-shopping[open] .act-shopping-show {
+  display: none;
+}
+
+.act-shopping[open] .act-shopping-hide {
+  display: inline;
+}
+
+.act-shopping[open] .act-shopping-toggle svg {
+  transform: rotate(180deg);
+}
+
 .act-root .act-shopping-group {
   margin-top: 20px;
 }

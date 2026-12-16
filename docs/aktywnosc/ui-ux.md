@@ -54,7 +54,7 @@ Dieta ma wybór daty, wygodne przejście dziś/jutro i listę nazw posiłków. K
 
 Pod posiłkami pole swobodnej notatki dla wybranego dnia. Komunikat pomocniczy wyjaśnia, że notatka nie zmienia jadłospisu ani zakupów. Zmiana dnia nie może utracić wpisanej treści.
 
-Lista zakupów ma jawny zakres niedziela–sobota i wybór kolejnego tygodnia. Sumuje zgodne ilości tych samych składników. Każda pozycja ma nazwę, ilość, jednostkę i checkbox kupione / mam w domu. Checkboxy zakupów są niezależne od jadłospisu i jego realizacji.
+Lista zakupów jest domyślnie zwinięta. Nagłówek „Lista zakupów” z przyciskiem „Pokaż” lub „Ukryj” przełącza widoczność. Rozwinięta lista ma jawny zakres niedziela–sobota i wybór kolejnego tygodnia. Sumuje zgodne ilości tych samych składników. Każda pozycja ma nazwę, ilość, jednostkę i checkbox kupione / mam w domu. Checkboxy zakupów są niezależne od jadłospisu i jego realizacji.
 
 ## Postępy
 
