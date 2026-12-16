@@ -354,6 +354,50 @@ function youtubeId(link: string) {
   }
 }
 
+function ExerciseRating({
+  exerciseName,
+  initialRating,
+}: {
+  exerciseName: string;
+  initialRating: number;
+}) {
+  const [rating, setRating] = useState(initialRating);
+  return (
+    <fieldset
+      className="act-rating"
+      aria-label={`Ocena trudności: ${exerciseName}`}
+    >
+      <legend>Ocena trudności</legend>
+      <div className="act-rating-stars">
+        {["Nie dałem rady", "Ciężko", "W sam raz", "Łatwo", "Bardzo łatwo"].map(
+          (description, index) => {
+            const value = index + 1;
+            const label = `${value}/5 – ${description}`;
+            return (
+              <label className="act-rating-star" key={value} title={label}>
+                <input
+                  type="radio"
+                  name="rating"
+                  value={value}
+                  aria-label={label}
+                  checked={rating === value}
+                  onChange={() => setRating(value)}
+                  required
+                />
+                <Star
+                  className={value <= rating ? "act-rating-filled" : undefined}
+                  size={23}
+                  aria-hidden="true"
+                />
+              </label>
+            );
+          },
+        )}
+      </div>
+    </fieldset>
+  );
+}
+
 function MeasureChart({
   items,
   metric,
@@ -796,6 +840,23 @@ export default function ActivityApp() {
     selected,
     -((new Date(`${selected}T00:00:00Z`).getUTCDay() + 6) % 7),
   );
+  const previousMonday = shiftDate(selectedMonday, -7);
+  const previousCardioSession =
+    entry?.type === "gym"
+      ? state?.sessions
+          ?.filter(
+            (item) =>
+              item.cardio &&
+              item.date >= previousMonday &&
+              item.date < selectedMonday,
+          )
+          .sort((a, b) => b.date.localeCompare(a.date))[0]
+      : undefined;
+  const previousCardio = previousCardioSession?.cardio;
+  const previousCardioMinutes =
+    previousCardio && String(previousCardio.minutes).replace(".", ",");
+  const previousCardioDistance =
+    previousCardio && String(previousCardio.distance).replace(".", ",");
   const planWeek = Array.from({ length: 7 }, (_, index) =>
     shiftDate(selectedMonday, index),
   );
@@ -1009,16 +1070,19 @@ export default function ActivityApp() {
       (e) => e.id === ex.id,
     );
     const progression =
-      gym && state && !prior && session?.status !== "completed"
+      gym && state
         ? gymExerciseForDate(state, plannedExercise ?? ex, selected)
         : null;
     const target = session?.plan ? ex : (progression?.target ?? ex);
-    const proposal = progression?.proposal;
-    const last = [...(state?.sessions ?? [])]
-      .filter((s) => s.activityId !== entry?.id && s.date < selected)
-      .sort((a, b) => b.date.localeCompare(a.date))
-      .flatMap((s) => s.results)
-      .find((r) => r.exerciseId === ex.id);
+    const proposal =
+      !prior && session?.status !== "completed" ? progression?.proposal : null;
+    const last = gym
+      ? progression?.source?.result
+      : [...(state?.sessions ?? [])]
+          .filter((s) => s.date < selected)
+          .sort((a, b) => b.date.localeCompare(a.date))
+          .flatMap((s) => s.results)
+          .find((r) => r.exerciseId === ex.id);
     async function saveResult(form: HTMLFormElement) {
       if (!form.checkValidity()) return;
       const fields = new FormData(form);
@@ -1147,7 +1211,7 @@ export default function ActivityApp() {
               inputMode="numeric"
               pattern="[1-9][0-9]{0,2}"
               required
-              placeholder="–"
+              placeholder={gym && last ? String(last.sets) : "–"}
               defaultValue={draft.sets ?? prior?.sets ?? ""}
             />
           </label>
@@ -1162,7 +1226,7 @@ export default function ActivityApp() {
               inputMode="numeric"
               pattern="[1-9][0-9]{0,3}"
               required
-              placeholder="–"
+              placeholder={gym && last ? String(last.reps) : "–"}
               defaultValue={draft.reps ?? prior?.reps ?? ""}
             />
           </label>
@@ -1180,49 +1244,20 @@ export default function ActivityApp() {
                 inputMode="decimal"
                 pattern="[0-9]+([.,][0-9]+)?"
                 required={ex.weight !== null && !gym}
-                placeholder="–"
+                placeholder={
+                  gym && last?.weight != null
+                    ? String(last.weight).replace(".", ",")
+                    : "–"
+                }
                 defaultValue={draft.weight ?? prior?.weight ?? ""}
               />
             </label>
           )}
           {gym && (
-            <fieldset
-              className="act-rating"
-              aria-label={`Ocena trudności: ${ex.name}`}
-            >
-              <legend>Ocena trudności</legend>
-              <div className="act-rating-stars">
-                {[
-                  "Nie dałem rady",
-                  "Ciężko",
-                  "W sam raz",
-                  "Łatwo",
-                  "Bardzo łatwo",
-                ].map((description, index) => {
-                  const value = index + 1;
-                  const label = `${value}/5 – ${description}`;
-                  return (
-                    <label
-                      className="act-rating-star"
-                      key={value}
-                      title={label}
-                    >
-                      <input
-                        type="radio"
-                        name="rating"
-                        value={value}
-                        aria-label={label}
-                        defaultChecked={
-                          Number(draft.rating ?? prior?.rating) === value
-                        }
-                        required
-                      />
-                      <Star size={23} aria-hidden="true" />
-                    </label>
-                  );
-                })}
-              </div>
-            </fieldset>
+            <ExerciseRating
+              exerciseName={ex.name}
+              initialRating={Number(draft.rating ?? prior?.rating ?? 0)}
+            />
           )}
         </div>
         {prior && (
@@ -1232,7 +1267,7 @@ export default function ActivityApp() {
             {prior.rating ? ` · ${prior.rating}/5` : ""}
           </small>
         )}
-        {proposal && (
+        {progression && proposal && (
           <div className="act-suggestion">
             <small>
               Sugestia na ten tydzień · wynik z {progression.source?.date}
@@ -1241,7 +1276,7 @@ export default function ActivityApp() {
               <strong>
                 {proposal.kind === "weight"
                   ? `Ciężar ${progression.target.weight} → ${proposal.value} kg`
-                  : `Powtórzenia ${progression.target.reps} → ${proposal.value}`}
+                  : `Serie ${progression.target.sets} → ${proposal.value}`}
               </strong>
             )}
             <p>{proposal.reason}</p>
@@ -1941,7 +1976,7 @@ export default function ActivityApp() {
                   {entry.type === "gym" &&
                     (workout || session?.status === "completed") && (
                       <form
-                        className="act-card"
+                        className="act-card act-cardio"
                         key={entry.id}
                         onSubmit={async (event) => {
                           event.preventDefault();
@@ -1978,6 +2013,14 @@ export default function ActivityApp() {
                       >
                         <h2>Cardio na koniec</h2>
                         {cardioInstruction && <p>{cardioInstruction}</p>}
+                        {previousCardioSession && previousCardio && (
+                          <p className="act-minor">
+                            Poprzedni tydzień (
+                            {displayShortDate(previousCardioSession.date)}):{" "}
+                            {previousCardioMinutes} min ·{" "}
+                            {previousCardioDistance} km
+                          </p>
+                        )}
                         <div className="act-fields">
                           <label>
                             Czas (min)
@@ -1985,6 +2028,7 @@ export default function ActivityApp() {
                               name="minutes"
                               inputMode="decimal"
                               pattern="[0-9]+([.,][0-9]+)?"
+                              placeholder={previousCardioMinutes}
                               defaultValue={session?.cardio?.minutes}
                             />
                           </label>
@@ -1994,6 +2038,7 @@ export default function ActivityApp() {
                               name="cardioDistance"
                               inputMode="decimal"
                               pattern="[0-9]+([.,][0-9]+)?"
+                              placeholder={previousCardioDistance}
                               defaultValue={session?.cardio?.distance}
                             />
                           </label>

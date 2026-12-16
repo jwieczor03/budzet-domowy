@@ -469,6 +469,12 @@
   padding-inline: 6px;
 }
 
+.act-exercise-fields input::placeholder,
+.act-cardio input::placeholder {
+  color: var(--panel-muted);
+  opacity: 0.8;
+}
+
 .act-rating {
   grid-column: 1 / -1;
   min-width: 0;
@@ -501,6 +507,7 @@
 .act-root .act-rating-star input {
   position: absolute;
   inset: 0;
+  width: 100%;
   height: 100%;
   margin: 0;
   opacity: 0;
@@ -513,7 +520,7 @@
   border-radius: 8px;
 }
 
-.act-rating-star:has(input:checked, ~ .act-rating-star input:checked) svg {
+.act-rating-star .act-rating-filled {
   color: #ffc96b;
   fill: currentColor;
 }

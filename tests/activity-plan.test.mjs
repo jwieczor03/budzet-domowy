@@ -105,7 +105,7 @@ test("sugestia jest dostępna od poniedziałku i wymaga decyzji na nowym trening
   const result = {
     type: "exerciseResult",
     exerciseId: exercise.id,
-    sets: 3,
+    sets: 4,
     reps: 11,
     weight: 25,
     rating: 4,
@@ -124,11 +124,17 @@ test("sugestia jest dostępna od poniedziałku i wymaga decyzji na nowym trening
     null,
   );
   const upcoming = gymExerciseForDate(state, exercise, later.date);
+  assert.equal(upcoming.target.sets, 4);
   assert.equal(upcoming.target.reps, 11);
   assert.equal(upcoming.target.weight, 25);
-  assert.equal(upcoming.proposal.value, 12);
+  assert.equal(upcoming.proposal.kind, "sets");
+  assert.equal(upcoming.proposal.value, 5);
+  const afterGap = gymExerciseForDate(state, exercise, "2027-01-18");
+  assert.equal(afterGap.source, undefined);
+  assert.equal(afterGap.proposal, null);
+  assert.equal(afterGap.target.sets, 4);
   const kept = apply(state, { ...decide, activityId: later.id, apply: false });
-  assert.equal(gymExerciseForDate(kept, exercise, later.date).target.reps, 11);
+  assert.equal(gymExerciseForDate(kept, exercise, later.date).target.sets, 4);
   assert.equal(gymExerciseForDate(kept, exercise, later.date).proposal, null);
 
   state = apply(state, { ...decide, activityId: later.id });
@@ -136,10 +142,11 @@ test("sugestia jest dostępna od poniedziałku i wymaga decyzji na nowym trening
   state = apply(state, {
     ...result,
     activityId: later.id,
-    reps: 12,
+    sets: 5,
     rating: 3,
   });
-  assert.equal(state.sessions[1].plan.exercises[0].reps, 12);
+  assert.equal(state.sessions[1].plan.exercises[0].sets, 5);
+  assert.equal(state.sessions[1].plan.exercises[0].reps, 11);
   assert.equal(state.sessions[0].plan.exercises[0].reps, 10);
   assert.equal(state.sessions[0].results[0].reps, 11);
   assert.equal(
@@ -147,9 +154,14 @@ test("sugestia jest dostępna od poniedziałku i wymaga decyzji na nowym trening
     null,
   );
   assert.equal(
-    gymExerciseForDate(state, exercise, "2027-01-18").target.reps,
-    12,
+    gymExerciseForDate(state, exercise, "2027-01-18").target.sets,
+    5,
   );
+  const restored = apply(emptyActivity(), {
+    type: "restoreBackup",
+    backup: exportActivityBackup(state),
+  });
+  assert.deepEqual(restored.sessions, state.sessions);
 });
 test("zakończenie bez wyników zachowuje plan jako listę pominiętych ćwiczeń", () => {
   let state = applyActivityAction(

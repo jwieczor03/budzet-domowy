@@ -1075,7 +1075,7 @@
                           "properties": {
                             "kind": {
                               "type": "string",
-                              "enum": ["weight", "reps", "limit"]
+                              "enum": ["weight", "reps", "limit", "sets"]
                             },
                             "value": {
                               "type": "number"

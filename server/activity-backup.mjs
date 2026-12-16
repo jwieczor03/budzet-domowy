@@ -23,7 +23,7 @@ const result = z
     savedAt: z.iso.datetime(),
     suggestion: z
       .object({
-        kind: z.enum(["weight", "reps", "limit"]),
+        kind: z.enum(["weight", "reps", "limit", "sets"]),
         value: z.number(),
         reason: z.string(),
       })

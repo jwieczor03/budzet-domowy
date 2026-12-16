@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { suggestion, shoppingList } from "../server/activity-rules.mjs";
 const target = {
+  sets: 3,
   reps: 12,
   repsMax: 15,
   repsStep: 2,
@@ -13,9 +14,13 @@ test("reguły progresji respektują oceny i limity", () => {
   assert.equal(suggestion({ rating: 1 }, target).value, 17.5);
   assert.equal(suggestion({ rating: 2 }, target), null);
   assert.equal(suggestion({ rating: 3 }, target), null);
-  assert.equal(suggestion({ rating: 4 }, target).value, 14);
+  assert.deepEqual(suggestion({ rating: 4 }, target), {
+    kind: "sets",
+    value: 4,
+    reason: "Ocena 4. Dodaj jedną serię.",
+  });
   assert.equal(
-    suggestion({ rating: 4 }, { ...target, reps: 15 }).kind,
+    suggestion({ rating: 4 }, { ...target, sets: 100 }).kind,
     "limit",
   );
   assert.equal(suggestion({ rating: 5 }, target).value, 22.5);

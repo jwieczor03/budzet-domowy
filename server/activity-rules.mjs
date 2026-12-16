@@ -1,16 +1,16 @@
 // Pure rules shared by the activity API and tests.
 export function suggestion(result, target) {
   if (result.rating === 4) {
-    if (target.reps >= target.repsMax)
+    if (target.sets >= 100)
       return {
         kind: "limit",
-        value: target.reps,
-        reason: "Osiągnięto limit powtórzeń.",
+        value: target.sets,
+        reason: "Osiągnięto limit serii.",
       };
     return {
-      kind: "reps",
-      value: Math.min(target.repsMax, target.reps + target.repsStep),
-      reason: "Ocena 4. Zwiększ liczbę powtórzeń.",
+      kind: "sets",
+      value: target.sets + 1,
+      reason: "Ocena 4. Dodaj jedną serię.",
     };
   }
   if (result.rating !== 1 && result.rating !== 5) return null;
@@ -65,6 +65,8 @@ export function shoppingList(meals, start, end) {
 }
 export function effectiveExercise(exercise, override) {
   const next = { ...exercise };
+  if (override?.sets !== undefined && override.sets <= 100)
+    next.sets = override.sets;
   if (
     override?.reps !== undefined &&
     override.reps <= (exercise.repsMax ?? 1000)
@@ -84,24 +86,28 @@ export function weekStart(date) {
   return day.toISOString().slice(0, 10);
 }
 
-/** @param {{ sessions?: { date: string, results: { exerciseId: string, reps: number, weight: number | null, rating?: number, suggestionWeek?: string, decision?: string, suggestion?: { kind: string, value: number } | null }[] }[], exerciseTargets?: Record<string, { weight?: number, reps?: number, afterDate?: string }> }} state */
+/** @param {{ sessions?: { date: string, results: { exerciseId: string, sets: number, reps: number, weight: number | null, rating?: number, suggestionWeek?: string, decision?: string, suggestion?: { kind: string, value: number } | null }[] }[], exerciseTargets?: Record<string, { weight?: number, reps?: number, afterDate?: string }> }} state */
 export function gymExerciseForDate(state, exercise, date) {
   const week = weekStart(date);
-  let source;
+  const previousMonday = new Date(`${week}T00:00:00Z`);
+  previousMonday.setUTCDate(previousMonday.getUTCDate() - 7);
+  const previousWeek = previousMonday.toISOString().slice(0, 10);
+  let latest;
   for (const session of state.sessions ?? []) {
-    if (session.date >= week || (source && session.date <= source.date))
+    if (session.date >= week || (latest && session.date <= latest.date))
       continue;
     const result = session.results.find(
       (r) => r.exerciseId === exercise.id && r.rating !== undefined,
     );
-    if (result) source = { date: session.date, result };
+    if (result) latest = { date: session.date, result };
   }
+  const source = latest?.date >= previousWeek ? latest : undefined;
 
   const legacy = state.exerciseTargets?.[exercise.id];
   if (
     legacy &&
     (!legacy.afterDate || legacy.afterDate < week) &&
-    (!source || legacy.afterDate >= source.date)
+    (!latest || legacy.afterDate >= latest.date)
   ) {
     return {
       target: effectiveExercise(exercise, legacy),
@@ -109,10 +115,11 @@ export function gymExerciseForDate(state, exercise, date) {
       proposal: null,
     };
   }
-  if (!source) return { target: exercise, source, proposal: null };
+  if (!latest) return { target: exercise, source, proposal: null };
 
-  const result = source.result;
+  const result = latest.result;
   const base = effectiveExercise(exercise, {
+    sets: result.sets,
     reps: result.reps,
     weight: result.weight ?? undefined,
   });
@@ -124,5 +131,9 @@ export function gymExerciseForDate(state, exercise, date) {
         : base;
     return { target, source, proposal: null };
   }
-  return { target: base, source, proposal: suggestion(result, base) };
+  return {
+    target: base,
+    source,
+    proposal: source ? suggestion(result, base) : null,
+  };
 }
