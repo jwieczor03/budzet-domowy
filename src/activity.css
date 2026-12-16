@@ -327,6 +327,20 @@
   display: block;
 }
 
+.act-diet-energy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.act-diet-energy strong,
+.act-meal-kcal {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .act-row svg {
   color: var(--module-accent);
   flex: none;

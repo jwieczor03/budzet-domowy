@@ -50,7 +50,7 @@ Rozciąganie nie ma listy wyników ani oceny. Pokazuje nazwę aktywności, film 
 
 ## Dieta i lista zakupów
 
-Dieta ma wybór daty, wygodne przejście dziś/jutro i listę nazw posiłków. Kliknięcie otwiera modal przepisu: składniki z ilościami, liczba porcji dla jednej osoby i instrukcja. Nie pokazujemy kalorii, makroskładników ani przycisków odhaczania posiłków.
+Dieta ma wybór daty, wygodne przejście dziś/jutro i listę nazw posiłków. Kliknięcie otwiera modal przepisu: składniki z ilościami, liczba porcji dla jednej osoby i instrukcja. Gdy przepis zawiera szacunkową wartość kcal, widok pokazuje ją przy posiłku. Nad listą pojawia się suma dla dnia lub podpis wskazujący liczbę posiłków ujętych w sumie.
 
 Pod posiłkami pole swobodnej notatki dla wybranego dnia. Komunikat pomocniczy wyjaśnia, że notatka nie zmienia jadłospisu ani zakupów. Zmiana dnia nie może utracić wpisanej treści.
 

@@ -4,6 +4,8 @@ Pliki `plan-1.0.schema.json`, `czesci-1.0.schema.json`, `analysis-1.0.schema.jso
 
 Walidacja aplikacji dodatkowo sprawdza relacje między identyfikatorami, powtarzające się daty i zakres planu. Sama walidacja JSON Schema nie obejmuje wszystkich tych reguł. Eksport `activity-analysis` zawiera oddzielne pola `plans`, `plannedActivities` i `actualSessions`. Wynik ćwiczenia jest wspólną deklaracją, nie rejestrem pojedynczych serii. `meals` są planem, a `nutritionNotes` notatkami, nie pełnym rejestrem spożycia.
 
+W przepisie można podać opcjonalne pole `kcal` z szacunkową energią jednej porcji, jako nieujemną liczbę całkowitą. Zakładka Dieta sumuje te wartości dla posiłków z wybranego dnia.
+
 ## Eksport do agenta i ponowny import
 
 1. W Aktywności otwórz **Ustawienia → Eksport do analizy** i wybierz daty Od i Do. Plik obejmuje oba dni. Zaznacz **Dołącz ostatni wynik każdego ćwiczenia sprzed okresu**, jeśli agent ma porównać wyniki z wcześniejszym wykonaniem.

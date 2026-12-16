@@ -50,7 +50,7 @@ Osobisty moduł realizacji importowanego planu ruchu oraz jadłospisu. Główne 
 
 - Jadłospis dla jednej osoby. Dzisiaj prezentuje dziś i jutro, a zakładka Dieta pozwala przeglądać inne daty.
 - Posiłek na liście: nazwa i rodzaj posiłku. Kliknięcie otwiera przepis: składniki z ilościami i przygotowanie.
-- Bez liczenia i wyświetlania kalorii oraz makroskładników; bez odhaczania zjedzonych posiłków.
+- Dieta pokazuje szacunkowe kcal z importu przy posiłkach oraz ich sumę dla wybranego dnia. Gdy wartości dotyczą tylko części posiłków, podpis sumy wskazuje ich liczbę.
 - Na dole dnia dowolna notatka żywieniowa. Nie zastępuje planu i nie przelicza zakupów.
 - Lista zakupów od niedzieli do soboty. Sumowanie powtarzających się składników i odhaczanie kupionych lub posiadanych produktów.
 - Składniki mają stabilny identyfikator i jednostkę. Łączymy tylko zgodne jednostki; bez zgadywania przelicznika sztuka/gram, surowe/ugotowane. Przepis określa ilości dla jednej osoby lub jawny przelicznik porcji.

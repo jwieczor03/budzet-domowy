@@ -74,6 +74,7 @@ type Recipe = {
   id: string;
   name: string;
   instructions: string;
+  kcal?: number;
   ingredients: { id: string; name: string; amount: number; unit: string }[];
 };
 type Plan = {
@@ -929,6 +930,21 @@ export default function ActivityApp() {
     </button>
   ));
   const currentPlan = state && planForDate(state, mealDate, "diet");
+  const dietMeals = (currentPlan?.meals ?? [])
+    .filter((meal) => meal.date === mealDate)
+    .map((meal) => ({
+      ...meal,
+      recipe: currentPlan?.recipes.find(
+        (recipe) => recipe.id === meal.recipeId,
+      ),
+    }));
+  const mealsWithCalories = dietMeals.filter(
+    ({ recipe }) => recipe?.kcal !== undefined,
+  );
+  const dayCalories = mealsWithCalories.reduce(
+    (sum, { recipe }) => sum + (recipe?.kcal ?? 0),
+    0,
+  );
   const dayObj = new Date(`${mealDate}T00:00:00Z`);
   dayObj.setUTCDate(dayObj.getUTCDate() - dayObj.getUTCDay());
   const weekStart = dayObj.toISOString().slice(0, 10);
@@ -2171,30 +2187,40 @@ export default function ActivityApp() {
                 <div className="act-stack">
                   <section className="act-card">
                     <h2>Posiłki</h2>
-                    {!currentPlan?.meals.some((m) => m.date === mealDate) && (
+                    {mealsWithCalories.length > 0 && (
+                      <p className="act-diet-energy">
+                        {mealsWithCalories.length === dietMeals.length
+                          ? "Suma dnia"
+                          : `Suma dla ${mealsWithCalories.length} z ${dietMeals.length} posiłków`}
+                        <strong>
+                          ≈ {dayCalories.toLocaleString("pl-PL")} kcal
+                        </strong>
+                      </p>
+                    )}
+                    {dietMeals.length === 0 && (
                       <p>Brak jadłospisu na ten dzień.</p>
                     )}
-                    {currentPlan?.meals
-                      .filter((m) => m.date === mealDate)
-                      .map((m, i) => {
-                        const recipe = currentPlan.recipes.find(
-                          (r) => r.id === m.recipeId,
-                        );
-                        return recipe ? (
-                          <button
-                            className="act-row"
-                            key={i}
-                            onClick={() => recipeModal(recipe)}
-                          >
-                            <Utensils size={18} aria-hidden="true" />
-                            <span>
-                              <strong>{recipe.name}</strong>
-                              <small>{m.type}</small>
-                            </span>
-                            <ChevronRight size={17} aria-hidden="true" />
-                          </button>
-                        ) : null;
-                      }) ?? null}
+                    {dietMeals.map(({ recipe, type }, i) => {
+                      return recipe ? (
+                        <button
+                          className="act-row"
+                          key={i}
+                          onClick={() => recipeModal(recipe)}
+                        >
+                          <Utensils size={18} aria-hidden="true" />
+                          <span>
+                            <strong>{recipe.name}</strong>
+                            <small>{type}</small>
+                          </span>
+                          {recipe.kcal !== undefined && (
+                            <strong className="act-meal-kcal">
+                              ≈ {recipe.kcal.toLocaleString("pl-PL")} kcal
+                            </strong>
+                          )}
+                          <ChevronRight size={17} aria-hidden="true" />
+                        </button>
+                      ) : null;
+                    })}
                   </section>
                   <form
                     className="act-card"

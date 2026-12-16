@@ -117,6 +117,7 @@ export const recipeSchema = z
     name: z.string().min(1).max(200),
     ingredients: z.array(ingredient).min(1).max(100),
     instructions: z.string().min(1).max(10000),
+    kcal: z.number().int().nonnegative().max(10000).optional(),
   })
   .strict();
 export const activitySchema = z

@@ -390,6 +390,11 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 10000
+              },
+              "kcal": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000
               }
             },
             "required": ["id", "name", "ingredients", "instructions"],
